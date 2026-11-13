@@ -29,6 +29,8 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool fileLoaded READ fileLoaded NOTIFY fileLoadedChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileLoadedChanged)
+    Q_PROPERTY(bool hwdecEnabled READ hwdecEnabled WRITE setHwdecEnabled NOTIFY hwdecEnabledChanged)
+    Q_PROPERTY(QString hwdecCurrent READ hwdecCurrent NOTIFY hwdecCurrentChanged)
 
 public:
     explicit MpvItem(QQuickItem *parent = nullptr);
@@ -50,6 +52,10 @@ public:
     double speed() const { return m_speed; }
     bool fileLoaded() const { return m_fileLoaded; }
     QString fileName() const { return m_fileName; } // basename of the loaded file (stable, unlike media-title)
+
+    bool hwdecEnabled() const { return m_hwdecEnabled; }
+    void setHwdecEnabled(bool enabled);
+    QString hwdecCurrent() const { return m_hwdecCurrent; } // "" / "no" = software
 
     // `path` may be a local path, a file:// URL or another URL.
     Q_INVOKABLE void loadFile(const QString &path);
@@ -94,6 +100,8 @@ signals:
     void bufferingChanged();
     void speedChanged();
     void fileLoadedChanged();
+    void hwdecEnabledChanged();
+    void hwdecCurrentChanged();
     // mpv events, for SyncController.
     void fileStarted();       // MPV_EVENT_START_FILE
     void seekStarted();       // MPV_EVENT_SEEK
@@ -119,6 +127,8 @@ private:
     double m_speed = 1.0;
     bool m_fileLoaded = false;
     QString m_fileName;
+    bool m_hwdecEnabled = false;
+    QString m_hwdecCurrent;
     bool m_shutdown = false;
     bool m_renderReady = false;
     QString m_pendingFile; // loadfile before the render context exists leaves mpv with no video output

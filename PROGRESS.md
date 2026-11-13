@@ -40,6 +40,8 @@
   1. ~~User manual test: two instances on one PC~~ — passed 2026-11-09 (user: "works well").
   2. ~~Two-PC test over the internet~~ — passed 2026-11-13 via Cloudflare quick tunnel + release v0.2.1 (user: "the movie was in sync").
   - Bug: green video on the user's PC for one file with hwdec `d3d11va-copy` (fixed by Ctrl+H = software decode). Needs investigation (likely 10-bit/HEVC copy-back on AMD).
+  - Hardware decoding is now opt-in: software by default, "⋯" → "Hardware decoding" (QSettings `player/hwdec`), synced with Ctrl+H.
+  - Follow-up: recover from GPU device/GL context loss instead of crashing in qwindows.dll (seen after an AMD driver timeout, 2026-11-13).
   3. Swap WsConn for QtWebSockets (needs the user's OK for the download).
   4. Optional: smoother local position estimate (mpv time-pos has ~10 ms steps and ±15 ms jitter).
 

@@ -9,6 +9,7 @@
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QQuickOpenGLUtils>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QVariantMap>
 
@@ -285,7 +286,9 @@ MpvItem::MpvItem(QQuickItem *parent)
     mpv_handle *mpv = m_core->mpv;
 
     mpv_set_option_string(mpv, "vo", "libmpv");
-    mpv_set_option_string(mpv, "hwdec", "auto-safe");
+    // Software decoding unless the user opted in (hardware decoding was unstable on some AMD drivers).
+    m_hwdecEnabled = QSettings().value(QStringLiteral("player/hwdec"), false).toBool();
+    mpv_set_option_string(mpv, "hwdec", m_hwdecEnabled ? "auto-safe" : "no");
     mpv_set_option_string(mpv, "terminal", "yes");
     mpv_set_option_string(mpv, "msg-level", "all=info");
     mpv_set_option_string(mpv, "input-default-bindings", "yes");
@@ -311,6 +314,7 @@ MpvItem::MpvItem(QQuickItem *parent)
     mpv_observe_property(mpv, 0, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "pause", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
+    mpv_observe_property(mpv, 0, "hwdec", MPV_FORMAT_STRING); // also changes via mpv's Ctrl+H binding
     mpv_observe_property(mpv, 0, "volume", MPV_FORMAT_DOUBLE);
     mpv_observe_property(mpv, 0, "mute", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, 0, "track-list", MPV_FORMAT_NODE);
@@ -355,6 +359,17 @@ void MpvItem::loadFile(const QString &path)
     }
     saveWatchLater(); // remember where we were in the file being replaced
     command({"loadfile", toMpvPath(path)});
+}
+
+void MpvItem::setHwdecEnabled(bool enabled)
+{
+    if (enabled == m_hwdecEnabled)
+        return;
+    m_hwdecEnabled = enabled;
+    QSettings().setValue(QStringLiteral("player/hwdec"), enabled);
+    emit hwdecEnabledChanged();
+    // The resulting "hwdec" observation matches m_hwdecEnabled, so it won't loop back.
+    setPropertyString("hwdec", enabled ? QStringLiteral("auto-safe") : QStringLiteral("no"));
 }
 
 void MpvItem::togglePause()
@@ -551,6 +566,21 @@ void MpvItem::processEvents()
             } else if (name == "hwdec-current") {
                 const char *value = prop->format == MPV_FORMAT_STRING ? *static_cast<char **>(prop->data) : nullptr;
                 qInfo() << "hwdec-current:" << (value && *value ? value : "(none)");
+                const QString cur = value ? QString::fromUtf8(value) : QString();
+                if (cur != m_hwdecCurrent) {
+                    m_hwdecCurrent = cur;
+                    emit hwdecCurrentChanged();
+                }
+            } else if (name == "hwdec") {
+                // Changed by us, or externally (Ctrl+H cycles auto-safe <-> no): mirror it, never write back.
+                if (prop->format == MPV_FORMAT_STRING) {
+                    const bool on = QByteArray(*static_cast<char **>(prop->data)) != "no";
+                    if (on != m_hwdecEnabled) {
+                        m_hwdecEnabled = on;
+                        QSettings().setValue(QStringLiteral("player/hwdec"), on);
+                        emit hwdecEnabledChanged();
+                    }
+                }
             }
             break;
         }

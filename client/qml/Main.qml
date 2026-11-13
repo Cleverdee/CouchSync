@@ -24,7 +24,7 @@ ApplicationWindow {
 
     // Controls/cursor auto-hide: shown on mouse movement, hidden after 2 s while playing.
     property bool controlsShown: true
-    readonly property bool canHide: mpv.playing && !trackPopup.opened && !joinDialog.opened && !bar.hovered
+    readonly property bool canHide: mpv.playing && !trackPopup.opened && !settingsPopup.opened && !joinDialog.opened && !bar.hovered
                                     && !seekSlider.pressed && !volumeSlider.pressed
     readonly property bool barVisible: controlsShown || !canHide
 
@@ -170,7 +170,7 @@ ApplicationWindow {
             // and dialogs keep their own keys.
             if (!keyRoot.activeFocus)
                 return
-            if (trackPopup.opened || openDialog.visible || subDialog.visible || joinDialog.opened)
+            if (trackPopup.opened || settingsPopup.opened || openDialog.visible || subDialog.visible || joinDialog.opened)
                 return
             const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
             const alt = (event.modifiers & Qt.AltModifier) !== 0
@@ -351,6 +351,12 @@ ApplicationWindow {
                     }
 
                     FlatButton {
+                        text: "⋯"
+                        active: settingsPopup.opened
+                        onClicked: settingsPopup.opened ? settingsPopup.close() : settingsPopup.open()
+                    }
+
+                    FlatButton {
                         text: mpv.muted ? "Muted" : "Vol"
                         active: mpv.muted
                         onClicked: mpv.toggleMute()
@@ -468,6 +474,50 @@ ApplicationWindow {
         player: mpv
         onLoadSubtitleRequested: subDialog.open()
         onClosed: keyRoot.forceActiveFocus()
+    }
+
+    Popup {
+        id: settingsPopup
+        parent: Overlay.overlay
+        x: parent.width - width - 12
+        y: parent.height - 76 - height
+        padding: 10
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: keyRoot.forceActiveFocus()
+
+        background: Rectangle {
+            color: Theme.panel
+            radius: Theme.radius
+            border.color: Theme.hover
+        }
+
+        contentItem: Column {
+            spacing: 4
+
+            Text {
+                text: "Settings"
+                color: Theme.textDim
+                font.pixelSize: 12
+                bottomPadding: 2
+            }
+
+            Row {
+                spacing: 8
+                FlatCheck {
+                    text: "Hardware decoding"
+                    checked: mpv.hwdecEnabled
+                    onToggled: mpv.hwdecEnabled = !mpv.hwdecEnabled
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Theme.textDim
+                    font.pixelSize: 12
+                    text: (mpv.hwdecCurrent !== "" && mpv.hwdecCurrent !== "no")
+                          ? "(using " + mpv.hwdecCurrent + ")" : "(software)"
+                }
+            }
+        }
     }
 
     // Never leave the window without a key target (e.g. after a dialog closes).
