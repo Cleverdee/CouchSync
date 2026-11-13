@@ -29,7 +29,7 @@
 - Audio/subtitle track popups, external subs (dialog + drop), sub delay ±0.1 s.
 - Qt keys forwarded to mpv default bindings (`keypress`); `f` and Ctrl+O handled by the app.
 - Resume position via mpv watch-later in `<AppData>/CouchSync/CouchSync/watch_later`.
-- Dark Basic-style theme; extras: single click = pause (250 ms delay), wheel = volume.
+- Dark Basic-style theme; wheel = volume. (Single-click pause removed 2026-11-13 at the user's request.)
 - Partial: dropping video + subs together loads the video only.
 
 ## M2 — Rooms + sync (same file): IN PROGRESS
@@ -38,7 +38,8 @@
 - Also done: speed retarget rate-limit (fixed stuck −25 ms drift); skew-aware ClockSync (weighted LSQ fit, <2 ms error); adaptive ping burst and clock-ready gating (`PingSchedule`); `jumpSeekThresholdS` 0.25 s; headless simulator `couchsync_sim` in CI (`--seed 1`). Default scenario passes 30/30 seeds, worst steady p95 33 ms.
 - Next:
   1. ~~User manual test: two instances on one PC~~ — passed 2026-11-09 (user: "works well").
-  2. Two-PC test over the internet. This needs a reachable server (port-forward, tunnel, or VPS).
+  2. ~~Two-PC test over the internet~~ — passed 2026-11-13 via Cloudflare quick tunnel + release v0.2.1 (user: "the movie was in sync").
+  - Bug: green video on the user's PC for one file with hwdec `d3d11va-copy` (fixed by Ctrl+H = software decode). Needs investigation (likely 10-bit/HEVC copy-back on AMD).
   3. Swap WsConn for QtWebSockets (needs the user's OK for the download).
   4. Optional: smoother local position estimate (mpv time-pos has ~10 ms steps and ±15 ms jitter).
 

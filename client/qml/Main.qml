@@ -223,11 +223,8 @@ ApplicationWindow {
             cursorShape: root.barVisible ? Qt.ArrowCursor : Qt.BlankCursor
             onPressed: keyRoot.forceActiveFocus()
             onPositionChanged: root.poke()
-            onClicked: clickTimer.restart()
-            onDoubleClicked: {
-                clickTimer.stop()
-                root.toggleFullscreen()
-            }
+            onClicked: root.poke()
+            onDoubleClicked: root.toggleFullscreen()
 
             WheelHandler {
                 onWheel: event => {
@@ -235,13 +232,6 @@ ApplicationWindow {
                     root.poke()
                 }
             }
-        }
-
-        // Single click pauses; delayed so a double click (fullscreen) doesn't also toggle pause.
-        Timer {
-            id: clickTimer
-            interval: 250
-            onTriggered: mpv.togglePause()
         }
 
         DropArea {
