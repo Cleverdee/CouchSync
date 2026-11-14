@@ -32,14 +32,14 @@
 - Dark Basic-style theme; wheel = volume. (Single-click pause removed 2026-11-13 at the user's request.)
 - Partial: dropping video + subs together loads the video only.
 
-## M2 — Rooms + sync (same file): IN PROGRESS
+## M2 — Rooms + sync (same file): DONE (2026-11-14; two-PC test passed 2026-11-13)
 - Done: docs/PROTOCOL.md v1; server rooms (29 tests); Qt-free sync core `client/src/sync` (100 checks incl. closed-loop sim; ctest in CI); client integration: `src/net/WsConn` (custom RFC 6455 client), `RoomClient`, `src/player/SyncController` (local-vs-engine action detection), join dialog, room panel, toasts, countdown, Ctrl+D sync readout.
 - CLI for testing: `couchsync [file] --server URL --create NAME | --join CODE NAME [--password PW] [--log-sync]`. Run the server with `cd server && npm start` (port 8787).
 - Also done: speed retarget rate-limit (fixed stuck −25 ms drift); skew-aware ClockSync (weighted LSQ fit, <2 ms error); adaptive ping burst and clock-ready gating (`PingSchedule`); `jumpSeekThresholdS` 0.25 s; headless simulator `couchsync_sim` in CI (`--seed 1`). Default scenario passes 30/30 seeds, worst steady p95 33 ms.
 - Next:
   1. ~~User manual test: two instances on one PC~~ — passed 2026-11-09 (user: "works well").
   2. ~~Two-PC test over the internet~~ — passed 2026-11-13 via Cloudflare quick tunnel + release v0.2.1 (user: "the movie was in sync").
-  - Bug: green video on the user's PC for one file with hwdec `d3d11va-copy` (fixed by Ctrl+H = software decode). Needs investigation (likely 10-bit/HEVC copy-back on AMD).
+  - Green video turned out to be the user's PC (unstable AMD optional driver after the Win11 upgrade), not CouchSync. Resolved by the user.
   - Hardware decoding is now opt-in: software by default, "⋯" → "Hardware decoding" (QSettings `player/hwdec`), synced with Ctrl+H.
   - Follow-up: recover from GPU device/GL context loss instead of crashing in qwindows.dll (seen after an AMD driver timeout, 2026-11-13).
   3. Swap WsConn for QtWebSockets (needs the user's OK for the download).
