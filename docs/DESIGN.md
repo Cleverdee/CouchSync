@@ -198,7 +198,7 @@ Dual-audio files are common (e.g. Hindi + English tracks). Fingerprints only mat
 ## 10. Open questions
 
 1. ~~Name~~ — working name **CouchSync** (check GitHub/trademark before going public).
-2. Official public server: who hosts it, and where (latency to Pakistan + friends abroad)?
+2. ~~Official public server: who hosts it, and where (latency to Pakistan + friends abroad)?~~ Free Oracle Cloud VM + DuckDNS + Caddy; see the Decisions log (2026-11-21).
 3. Voice chat in v1 or later?
 4. License: GPL-3.0 proposed (simplest with mpv/FFmpeg GPL builds). Confirm.
 5. Should the host's file be the room timeline, or should the room timeline be "the movie" so the host can change files mid-session?
@@ -222,3 +222,4 @@ Dual-audio files are common (e.g. Hindi + English tracks). Fingerprints only mat
 - 2026-11-08: Clock sync tracks skew. The old estimate (offset of the lowest-RTT sample of the last 16) ignored the clocks' rate difference: with pings every 5 s the chosen sample could be ~80 s old, so at 200 ppm the offset was off by up to 15–18 ms and jumped when the sample was replaced. `ClockSync` now fits offset(t) = a + b·t over the last 32 samples by weighted least squares (weights from RTT excess, a noise floor from the RTT spread and residual scatter, head-of-line-blocked pongs down-weighted, skew shrunk by a 300 ppm prior and clamped to ±1000 ppm, old samples faded out so eviction doesn't step). Same API; `offset()` is the offset at the newest sample.
 - 2026-11-08: Simulator steady-state criteria are p95 < 40 ms and max < 50 ms (were 30/80, stricter than the controller: it only corrects above 40 ms by design, and the goal in section 1 is "within ~50 ms"). Convergence (50 ms within 10 s) and propagation (300 ms + one-way latency) are unchanged.
 - 2026-11-08: The jump threshold (0.25 s) also applies when a `play` state arrives after its scheduled start (player still paused). That case used the 2 s threshold, so a play delayed 1 s by a loss spike took ~20 s of speed-up to catch up.
+- 2026-11-21: Official server hosting: free Oracle Cloud Always Free VM (Indian region) running the server Docker image behind Caddy (automatic TLS) with a free DuckDNS name; kit in `deploy/`, guide in docs/DEPLOY.md. Clients get a Syncplay-style server dropdown fed by a built-in `servers.json`, plus Custom.

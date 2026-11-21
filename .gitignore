@@ -32,3 +32,6 @@ client/build/
 
 # Logs
 *.log
+
+# Deploy secrets
+deploy/.env

@@ -1,0 +1,28 @@
+# CouchSync room server + Caddy (automatic HTTPS). Run from this folder:
+#   docker compose up -d --build
+services:
+  server:
+    build: ../server            # our Dockerfile (node:24-alpine, multi-arch)
+    restart: unless-stopped
+    # No "ports:" on purpose: only Caddy can reach it, over the compose network.
+    expose:
+      - "8787"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      - "80:80"      # needed for the Let's Encrypt certificate challenge
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # certificates live here; keep it
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,6 @@
+# Reverse-proxy the public name to the room server.
+# WebSockets (/ws) work through reverse_proxy with no extra settings.
+# Caddy fetches and renews the Let's Encrypt certificate automatically.
+{$DOMAIN} {
+	reverse_proxy server:8787
+}
