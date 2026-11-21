@@ -8,7 +8,8 @@ The server only relays small sync messages (play, pause, seek), never video, so 
 
 1. Go to <https://www.oracle.com/cloud/free/> and click **Start for free**.
 2. A credit/debit card is needed for identity verification. It is not charged, and Always Free resources stay free.
-3. **Choose your home region carefully.** It is picked at signup and **cannot be changed later**. For users in Pakistan choose **India West (Mumbai)** or **India South (Hyderabad)**.
+3. **Choose your home region carefully.** It is picked at signup and **cannot be changed later**. Pick the region with the lowest latency to you and your friends, not the closest on the map. Measured from Pakistan (Nov 2026): **UAE East (Dubai) ~54 ms**, Singapore ~121 ms, Abu Dhabi ~135 ms, London ~151 ms, Mumbai ~239 ms, Hyderabad ~248 ms. To measure from your own PC: `curl -s -o /dev/null -w "%{time_connect}
+" https://objectstorage.<region-id>.oraclecloud.com` (e.g. `me-dubai-1`, `ap-singapore-1`).
 
 ## 2. Create the VM
 
