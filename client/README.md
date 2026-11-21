@@ -42,3 +42,16 @@ client\build\windows-msvc\Release\couchsync_sim.exe [--server ws://127.0.0.1:878
 - Each fake client connects through its own TCP delay proxy (one-way latency, jitter, and loss modelled as retransmit delay spikes that hold back everything behind them), has a skewed local clock and a fake player with media-clock skew, and runs the same 100 ms controller loop as `SyncController` on top of the real `SyncEngine`/`ClockSync`.
 - An unimpaired observer connection provides the ground truth (the server's room state and a precise server clock); drift is measured as model position minus the server's expected position at true server time, not the engine's own estimate.
 - The built-in scenario takes about 85 s. `scenarios/ideal.json` (no jitter, skew or loss) is a sanity check for the simulator itself. Exit code 0 = all assertions passed, 1 = assertion failed, 2 = setup error.
+
+## Server presets
+
+The "Watch together" dialog lists the servers in `client/resources/servers.json` (compiled into the app as a Qt resource). To add one, append an entry and rebuild:
+
+```json
+{"servers":[
+  {"name":"This PC (local)","url":"ws://localhost:8787/ws"},
+  {"name":"Official (Oracle)","url":"wss://example.duckdns.org/ws"}
+]}
+```
+
+`name` is the label shown in the picker, `url` must be a full `ws://` or `wss://` address. The dialog also offers "Custom…" for any other address (an `https://…` address is converted to `wss://…/ws` automatically). `--server URL` on the command line overrides the selection for that run.

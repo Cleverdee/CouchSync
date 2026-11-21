@@ -64,6 +64,8 @@ endif()
 qt_add_executable(couchsync src/main.cpp)
 
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# Server presets for the "Watch together" dialog (qrc:/qt/qml/CouchSync/servers.json).
+set_source_files_properties(resources/servers.json PROPERTIES QT_RESOURCE_ALIAS servers.json)
 
 qt_add_qml_module(couchsync
   URI CouchSync
@@ -79,6 +81,8 @@ qt_add_qml_module(couchsync
     qml/JoinDialog.qml
     qml/RoomPanel.qml
     qml/ToastHost.qml
+  RESOURCES
+    resources/servers.json
   SOURCES
     src/player/MpvItem.h src/player/MpvItem.cpp
     src/player/SyncController.h src/player/SyncController.cpp

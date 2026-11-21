@@ -466,6 +466,7 @@ ApplicationWindow {
     JoinDialog {
         id: joinDialog
         client: roomClient
+        overrideServer: cliServer
         onClosed: keyRoot.forceActiveFocus()
     }
 
