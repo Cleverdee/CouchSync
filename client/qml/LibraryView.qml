@@ -194,7 +194,7 @@ Rectangle {
                 onClicked: view.playRequested(top.item.path)
                 background: null
                 contentItem: Still {
-                    source: top.item ? top.item.still : ""
+                    source: top.item?.still ?? ""
                     hot: stage.hovered
                     alive: true
                     progress: top.item ? view.progressOf(top.item.position, top.item.duration) : 0
