@@ -171,6 +171,32 @@ void SyncController::onNotAllowed()
     onTick();
 }
 
+void SyncController::togglePlay()
+{
+    if (!m_player || !m_player->hasMedia())
+        return;
+    if (inRoom() && m_player->paused() && m_room->currentState()) {
+        // Already playing in the room (we're just catching up or finished): nothing to ask for.
+        if (!m_room->currentState()->playing) {
+            if (atEnd())
+                m_room->sendSeek(0); // watch it again
+            syncLog(QStringLiteral("local: play requested"));
+            m_room->sendPlay();
+        }
+        return;
+    }
+    if (m_player->paused() && m_player->eofReached())
+        m_player->seek(0); // replay
+    m_player->togglePause();
+}
+
+// Held on the last frame (keep-open pauses the player there by itself).
+bool SyncController::atEnd() const
+{
+    return m_player && m_player->duration() > 0
+           && (m_player->eofReached() || m_player->currentPosition() > m_player->duration() - 0.3);
+}
+
 // ---- tick ----------------------------------------------------------------------------
 
 void SyncController::onTick()
@@ -186,6 +212,17 @@ void SyncController::onTick()
     }
     if (m_loading && !m_player->hasMedia())
         m_loading = false;
+
+    // The movie is over here. Unpausing at the end of the file would only fight mpv.
+    if (m_player->paused() && atEnd() && m_room->currentState()
+        && m_room->currentState()->expectedPosition(serverNow) > m_player->duration() - 1.0) {
+        if (nowLocal - m_lastStatusAt >= kStatusEveryMs) {
+            m_lastStatusAt = nowLocal;
+            m_lastStatusReady = true;
+            m_room->sendStatus(true, m_player->duration(), 0.0);
+        }
+        return;
+    }
 
     PlayerSample s;
     s.serverNowMs = serverNow;
@@ -320,6 +357,11 @@ void SyncController::onPlayerPaused()
     }
     if (!m_player->fileLoaded() || m_loading)
         return;
+    if (paused && atEnd()) { // not a user action; the host ends it for everybody
+        if (m_room->isHost())
+            m_room->sendPause(m_player->duration());
+        return;
+    }
 
     // Local user action.
     if (paused) {
@@ -407,6 +449,7 @@ void SyncController::onPlaybackRestart(double position)
             m_seekIntentTimer.start(kSeekIntentCoalesceMs);
     }
     onTick(); // measure the seek duration as precisely as possible
+    maybeSendMedia();
 }
 
 void SyncController::flushSeekIntent()
@@ -438,7 +481,7 @@ void SyncController::checkMedia()
 
 void SyncController::maybeSendMedia()
 {
-    if (!inRoom() || !m_player || !m_room->isHost() || !m_player->fileLoaded())
+    if (!inRoom() || !m_player || !m_room->isHost() || !m_player->fileLoaded() || m_loading)
         return;
     const double dur = m_player->duration();
     if (dur <= 0 || m_mediaSentFor == m_loadSerial)
@@ -449,4 +492,8 @@ void SyncController::maybeSendMedia()
         return;
     m_mediaSentFor = m_loadSerial;
     m_room->sendMediaSet(m_player->fileName(), dur);
+    // Bring the room to where this movie is (resumed, or already half watched) instead of the start.
+    const double pos = m_player->currentPosition();
+    if (pos > 2 && pos < dur - 2)
+        m_room->sendSeek(pos);
 }

@@ -1,17 +1,16 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import CouchSync
 
-// Collapsible right-hand room panel: code, members, host settings, chat, leave.
+// Right-hand room panel: invite, who's here, chat.
 Rectangle {
     id: panel
 
-    property var room   // RoomClient
-    property var sync   // SyncController
+    property RoomClient room
     signal leaveRequested()
-    signal collapseRequested()
     signal releaseFocus()
-    signal notify(string text)
+    signal copyRequested()
 
     function addChat(name, text, mine) {
         chatModel.append({ who: name, body: text, mine: mine })
@@ -20,190 +19,154 @@ Rectangle {
         chatList.positionViewAtEnd()
     }
     function clearChat() { chatModel.clear() }
-    function focusChat() { chatInput.forceActiveFocus() }
 
     color: Theme.bg
 
-    Rectangle {
-        width: 1
-        height: parent.height
-        color: Theme.hover
+    component Label: Text {
+        color: Theme.text
+        font.family: Theme.font
+        font.pixelSize: Theme.size
+        textFormat: Text.PlainText
+        elide: Text.ElideRight
     }
+    component Rule: Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
     ListModel { id: chatModel }
-
-    function fmtDrift(ms) {
-        const r = Math.round(ms)
-        return (r > 0 ? "+" : "") + r + " ms"
-    }
+    Rectangle { width: 1; height: parent.height; color: Theme.line; z: 1 }
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 12
-        spacing: 8
+        anchors.leftMargin: 1
+        spacing: 0
 
-        RowLayout {
+        // ---- invite ----
+        Rectangle {
             Layout.fillWidth: true
-            Text { text: "Room"; color: Theme.textDim; font.pixelSize: 12; Layout.fillWidth: true }
-            FlatButton { text: "›"; onClicked: panel.collapseRequested() }
-        }
-
-        Text {
-            text: panel.room.roomCode
-            color: Theme.text
-            font.pixelSize: 26
-            font.family: "Consolas"
-            font.letterSpacing: 3
-        }
-
-        RowLayout {
-            spacing: 4
-            FlatButton {
-                text: "Copy code"
-                onClicked: { panel.room.copyText(panel.room.roomCode); panel.notify("Room code copied") }
-            }
-            FlatButton {
-                text: "Copy invite link"
-                onClicked: { panel.room.copyText(panel.room.inviteLink); panel.notify("Invite link copied") }
+            Layout.preferredHeight: 40
+            color: Theme.bar
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 6
+                spacing: 6
+                Label { Layout.fillWidth: true; text: panel.room.prettyCode; font.family: "Consolas"; font.pixelSize: 15 }
+                PushButton { text: "Copy invite"; onClicked: panel.copyRequested() }
+                IconButton { iconName: "leave"; tip: panel.room.isHost ? "Close room" : "Leave room"; onClicked: panel.leaveRequested() }
             }
         }
+        Rule { }
 
-        Text { text: "Members"; color: Theme.textDim; font.pixelSize: 12; topPadding: 4 }
-
+        // ---- members ----
         ListView {
-            id: memberList
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 196)
+            Layout.topMargin: 6
+            Layout.preferredHeight: Math.min(contentHeight, 168)
             clip: true
-            interactive: contentHeight > height
-            spacing: 2
+            boundsBehavior: Flickable.StopAtBounds
             model: panel.room.members
+            ScrollBar.vertical: ScrollBar { }
 
             delegate: Item {
                 id: member
                 required property var modelData
+                readonly property bool ready: modelData.state === "ready"
                 width: ListView.view.width
-                height: 26
-
-                RowLayout {
-                    anchors.fill: parent
-                    spacing: 6
-
-                    Rectangle {
-                        width: 8
-                        height: 8
-                        radius: 4
-                        color: member.modelData.state === "ready" ? "#4cc38a" : "#e0b340"
-                    }
-                    Text {
-                        text: member.modelData.name + (member.modelData.isMe ? " (you)" : "")
-                        color: Theme.text
-                        font.pixelSize: Theme.fontSize
-                        elide: Text.ElideRight
-                        Layout.fillWidth: true
-                    }
-                    Rectangle {
-                        visible: member.modelData.host
-                        width: hostLabel.implicitWidth + 10
-                        height: 16
-                        radius: 3
-                        color: Theme.accent
-                        Text {
-                            id: hostLabel
-                            anchors.centerIn: parent
-                            text: "HOST"
-                            color: "white"
-                            font.pixelSize: 9
-                            font.bold: true
-                        }
-                    }
-                    Text {
-                        text: member.modelData.state === "ready" ? panel.fmtDrift(member.modelData.driftMs) : "waiting"
-                        color: Theme.textDim
-                        font.pixelSize: 11
-                        Layout.preferredWidth: 58
-                        horizontalAlignment: Text.AlignRight
-                    }
+                height: 24
+                Label {
+                    x: 12
+                    width: parent.width - status.width - 30
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    text: member.modelData.name + (member.modelData.host ? " (host)" : member.modelData.isMe ? " (you)" : "")
+                }
+                Label {
+                    id: status
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    height: parent.height
+                    verticalAlignment: Text.AlignVCenter
+                    text: !panel.room.media.title ? ""
+                        : !member.ready ? "not ready"
+                        : Math.abs(member.modelData.driftMs) < 120 ? "in sync" : "catching up"
+                    color: member.ready && Math.abs(member.modelData.driftMs) < 120 ? Theme.good : Theme.wait
+                    font.pixelSize: Theme.small
                 }
             }
         }
 
-        // Host settings.
+        // ---- rules ----
         ColumnLayout {
-            visible: panel.room.isHost
             Layout.fillWidth: true
-            spacing: 4
-            Text { text: "Host settings"; color: Theme.textDim; font.pixelSize: 12; topPadding: 4 }
-            FlatCheck {
-                text: "Only host controls playback"
-                checked: panel.room.hostOnly
-                onToggled: panel.room.setHostOnly(!panel.room.hostOnly)
+            Layout.fillHeight: false
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.topMargin: 6
+            Layout.bottomMargin: 8
+            spacing: 0
+            ToggleRow {
+                visible: panel.room.isHost
+                Layout.fillWidth: true
+                text: "Only I control playback"
+                on: panel.room.hostOnly
+                onToggledByUser: panel.room.setHostOnly(!panel.room.hostOnly)
             }
-            FlatCheck {
-                text: "Wait for everyone"
-                checked: panel.room.waitForAll
-                onToggled: panel.room.setWaitForAll(!panel.room.waitForAll)
+            ToggleRow {
+                visible: panel.room.isHost
+                Layout.fillWidth: true
+                text: "Pause while someone buffers"
+                on: panel.room.waitForAll
+                onToggledByUser: panel.room.setWaitForAll(!panel.room.waitForAll)
+            }
+            Label {
+                visible: !panel.room.isHost && panel.room.hostOnly
+                text: "Only the host controls playback"
+                color: Theme.dim
+                font.pixelSize: Theme.small
             }
         }
-        Text {
-            visible: !panel.room.isHost && panel.room.hostOnly
-            text: "Only the host controls playback"
-            color: Theme.textDim
-            font.pixelSize: 12
-        }
+        Rule { }
 
-        Text { text: "Chat"; color: Theme.textDim; font.pixelSize: 12; topPadding: 4 }
-
+        // ---- chat ----
         ListView {
             id: chatList
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.leftMargin: 12
+            topMargin: 8
+            bottomMargin: 8
             clip: true
-            spacing: 6
+            spacing: 4
+            boundsBehavior: Flickable.StopAtBounds
             model: chatModel
             ScrollBar.vertical: ScrollBar { }
 
             delegate: Column {
                 id: msg
+                required property int index
                 required property string who
                 required property string body
                 required property bool mine
-                width: ListView.view.width - 10
-                spacing: 0
-                Text {
-                    text: msg.who
-                    color: msg.mine ? Theme.accent : Theme.textDim
-                    font.pixelSize: 11
-                    font.bold: true
-                }
-                Text {
-                    width: parent.width
-                    text: msg.body
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    color: Theme.text
-                    font.pixelSize: Theme.fontSize
-                }
+                // The name only shows when the speaker changes.
+                readonly property bool sameSpeaker: index > 0 && chatModel.get(index - 1).who === who
+                width: ListView.view.width - 12
+                topPadding: sameSpeaker ? 0 : 4
+                Label { visible: !msg.sameSpeaker; width: parent.width; text: msg.who; color: msg.mine ? Theme.dim : Theme.accent; font.pixelSize: Theme.small }
+                Label { width: parent.width; text: msg.body; wrapMode: Text.Wrap; elide: Text.ElideNone }
             }
         }
 
-        FlatField {
+        TextInputField {
             id: chatInput
             Layout.fillWidth: true
+            Layout.margins: 8
             placeholderText: "Message"
             maximumLength: 500
             onAccepted: {
-                if (text !== "")
-                    panel.room.sendChat(text)
+                if (text.trim() !== "")
+                    panel.room.sendChat(text.trim())
                 text = ""
             }
             Keys.onEscapePressed: panel.releaseFocus()
-        }
-
-        FlatButton {
-            text: "Leave room"
-            Layout.alignment: Qt.AlignRight
-            onClicked: panel.leaveRequested()
         }
     }
 }

@@ -7,6 +7,7 @@ qt_add_executable(couchsync_sim
   SimClient.h SimClient.cpp
   Common.h
   # WsConn is reused as-is (it only needs Qt Core/Network).
+  ${CMAKE_CURRENT_SOURCE_DIR}/../../src/net/RoomConn.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../../src/net/WsConn.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../../src/net/WsConn.cpp
 )

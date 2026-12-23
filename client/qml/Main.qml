@@ -18,25 +18,28 @@ ApplicationWindow {
 
     property bool panelOpen: false
     property bool showSync: false
+    property bool onTop: false
+    property bool wasMaximized: false
+    property string ownCode: "" // the last room hosted here: don't offer to join it
 
     readonly property bool fullscreen: visibility === Window.FullScreen
     readonly property var subtitleExts: ["srt", "ass", "ssa", "vtt", "sub"]
+    readonly property bool dialogOpen: trackMenu.opened || settingsSheet.opened || shortcutsSheet.opened || leaveSheet.opened || joinPopup.opened
 
-    // Controls/cursor auto-hide: shown on mouse movement, hidden after 2 s while playing.
+    // Controls and cursor hide after 2.5 s without mouse movement while playing.
     property bool controlsShown: true
-    readonly property bool canHide: mpv.playing && !trackPopup.opened && !settingsPopup.opened && !joinDialog.opened && !bar.hovered
-                                    && !seekSlider.pressed && !volumeSlider.pressed
-    readonly property bool barVisible: controlsShown || !canHide
+    readonly property bool canHide: mpv.playing && !dialogOpen && !bar.busy && !titleHover.hovered
+    // In a window the bars are docked and always there; in full screen they slide over the picture.
+    readonly property bool barVisible: !fullscreen || controlsShown || !canHide
 
     width: 1280
-    height: 720
-    minimumWidth: 640
-    minimumHeight: 360
+    height: 780
+    minimumWidth: 860
+    minimumHeight: 520
     visible: true
     color: "black"
-    title: (mpv.mediaTitle !== "" ? mpv.mediaTitle + " - " : "")
-           + (roomClient.connected ? "Room " + roomClient.roomCode + " - " : "")
-           + (mpv.mediaTitle !== "" ? "CouchSync" : "CouchSync " + Qt.application.version)
+    flags: Qt.Window | (onTop ? Qt.WindowStaysOnTopHint : 0)
+    title: mpv.hasMedia ? library.titleOf(mpv.path) + " - CouchSync" : "CouchSync"
 
     palette {
         window: Theme.bg
@@ -46,25 +49,19 @@ ApplicationWindow {
         button: Theme.surface
         buttonText: Theme.text
         highlight: Theme.accent
-        highlightedText: "white"
+        highlightedText: Theme.accentText
         mid: Theme.hover
-        dark: Theme.hover
+        dark: Theme.dim
         light: Theme.hover
-        toolTipBase: Theme.surface
-        toolTipText: Theme.text
-    }
-
-    function fmt(sec) {
-        const s = Math.max(0, Math.floor(sec))
-        const h = Math.floor(s / 3600)
-        const m = Math.floor((s % 3600) / 60)
-        const ss = s % 60
-        const pad = n => (n < 10 ? "0" : "") + n
-        return (h > 0 ? h + ":" + pad(m) : m) + ":" + pad(ss)
     }
 
     function toggleFullscreen() {
-        visibility = fullscreen ? Window.Windowed : Window.FullScreen
+        if (fullscreen) {
+            visibility = wasMaximized ? Window.Maximized : Window.Windowed
+        } else {
+            wasMaximized = visibility === Window.Maximized
+            visibility = Window.FullScreen
+        }
         poke()
     }
 
@@ -73,451 +70,438 @@ ApplicationWindow {
         hideTimer.restart()
     }
 
-    function isSubtitle(url) {
-        const ext = url.toString().split(".").pop().toLowerCase()
-        return subtitleExts.indexOf(ext) >= 0
+    function openFile(path) {
+        library.finish()
+        mpv.loadFile(path)
+        keyRoot.forceActiveFocus()
     }
 
     function handleDrop(urls) {
-        const videos = urls.filter(u => !isSubtitle(u))
-        if (videos.length > 0) {
-            mpv.loadFile(videos[0].toString())
-            return
+        const isSub = u => subtitleExts.indexOf(u.toString().split(".").pop().toLowerCase()) >= 0
+        const video = urls.find(u => !isSub(u))
+        if (video !== undefined)
+            openFile(video.toString())
+        else
+            urls.forEach(u => mpv.addSubtitle(u.toString()))
+    }
+
+    // One click: starts a room, or shows the panel of the one we're in.
+    function roomButton() {
+        if (roomClient.connected) {
+            panelOpen = !panelOpen
+        } else if (roomClient.connecting) {
+            roomClient.leave()
+        } else {
+            browser.errorText = ""
+            roomClient.createRoom()
         }
-        // Only subtitle files were dropped: attach them to the current file.
-        for (const u of urls)
-            mpv.addSubtitle(u.toString())
+    }
+
+    function join(text) {
+        browser.errorText = ""
+        if (roomClient.joinRoom(text))
+            joinPopup.close()
+        else
+            joinPopup.problem = "A room code looks like K7P2M-9QXRT"
+    }
+
+    // A copied invite makes joining a single click.
+    function checkClipboard() {
+        const code = roomClient.clipboardInvite()
+        browser.invite = code !== ownCode ? code : ""
+    }
+
+    function copyInvite() {
+        ownCode = roomClient.prettyCode
+        browser.invite = ""
+        roomClient.copyText(roomClient.inviteText)
+        toastHost.show("Invite copied", false)
+    }
+
+    function toggleMaximized() {
+        visibility = visibility === Window.Maximized ? Window.Windowed : Window.Maximized
+    }
+
+    function stopPlayback() {
+        library.finish()
+        mpv.stop()
+        if (fullscreen)
+            toggleFullscreen()
     }
 
     onCanHideChanged: if (canHide) poke()
+    onActiveChanged: if (active) checkClipboard()
     onClosing: {
+        library.remember()
         mpv.saveWatchLater()
         roomClient.leave()
     }
 
-    function showToast(text, isError) {
-        toastHost.show(text, isError)
-    }
-
     Component.onCompleted: {
-        const server = cliServer !== "" ? cliServer : roomClient.savedServer
+        frame.install()
         if (cliCreateName !== "")
-            roomClient.createRoom(server, cliCreateName, cliPassword)
+            roomClient.startWith(cliServer, cliCreateName, "", cliPassword)
         else if (cliJoinCode !== "")
-            roomClient.joinRoom(server, cliJoinName !== "" ? cliJoinName : "Guest", cliJoinCode, cliPassword)
+            roomClient.startWith(cliServer, cliJoinName !== "" ? cliJoinName : "Guest", cliJoinCode, cliPassword)
+        if (startupFile !== "")
+            openFile(startupFile)
     }
 
     RoomClient { id: roomClient }
+    Library { id: library; player: mpv }
 
     SyncController {
         id: syncCtl
         player: mpv
         room: roomClient
         logSync: root.logSync
-        onToast: text => root.showToast(text, false)
+        onToast: text => toastHost.show(text, false)
     }
 
     Connections {
         target: roomClient
-        function onJoined() {
-            joinDialog.close()
+        function onJoined(again) {
+            if (again)
+                return
+            browser.errorText = ""
             root.panelOpen = true
             roomPanel.clearChat()
+            if (roomClient.isHost)
+                root.copyInvite()
         }
         function onLeft() {
             root.panelOpen = false
             roomPanel.clearChat()
+            keyRoot.forceActiveFocus()
         }
         function onErrorOccurred(code, message) {
-            joinDialog.errorText = message
-            root.showToast(message, true)
+            browser.errorText = message
+            if (mpv.hasMedia || code === "disconnected" || code === "room_closed")
+                toastHost.show(message, true)
         }
         function onChatReceived(name, text, mine) {
             roomPanel.addChat(name, text, mine)
+            if (!mine && !root.panelOpen)
+                toastHost.show(name + ": " + text, false)
         }
+    }
+
+    Connections {
+        target: mpv
+        property bool ready: false // skip the initial property values
+        function onVolumeChanged() { if (ready && !bar.busy) toastHost.show("Volume " + Math.round(mpv.volume) + "%", false, "volume"); ready = true }
+        function onMutedChanged() { if (ready) toastHost.show(mpv.muted ? "Muted" : "Sound on", false, "volume") }
+        function onLoadFailed() { toastHost.show("Couldn't play that file", true) }
     }
 
     Timer {
         id: hideTimer
-        interval: 2000
+        interval: 2500
         running: true
         onTriggered: root.controlsShown = false
     }
 
     FileDialog {
         id: openDialog
-        title: "Open media file"
+        title: "Open a video"
         nameFilters: ["Media files (*.mkv *.mp4 *.m4v *.avi *.webm *.mov *.wmv *.flv *.ts *.m2ts *.mpg *.mpeg *.ogv *.mp3 *.flac *.m4a *.ogg *.opus *.wav)",
                       "All files (*)"]
-        onAccepted: mpv.loadFile(selectedFile.toString())
+        onAccepted: root.openFile(selectedFile.toString())
     }
 
     FileDialog {
         id: subDialog
-        title: "Load subtitle file"
+        title: "Add a subtitle file"
         nameFilters: ["Subtitles (*.srt *.ass *.ssa *.vtt *.sub)", "All files (*)"]
         onAccepted: mpv.addSubtitle(selectedFile.toString())
     }
 
-    // Key handling: everything goes to mpv's own bindings except fullscreen/open.
+    Shortcut { sequence: "Ctrl+D"; onActivated: root.showSync = !root.showSync }
+    Shortcut { sequence: "Ctrl+O"; onActivated: if (!root.dialogOpen) openDialog.open() }
+
+    // Everything except the keys below goes to mpv's own bindings.
     Item {
         id: keyRoot
         anchors.fill: parent
         focus: true
 
         Keys.onPressed: event => {
-            // Only forward keys when the video area itself has the focus; the chat input
-            // and dialogs keep their own keys.
-            if (!keyRoot.activeFocus)
+            // Text fields and dialogs keep their own keys.
+            if (!keyRoot.activeFocus || root.dialogOpen || openDialog.visible || subDialog.visible)
                 return
-            if (trackPopup.opened || settingsPopup.opened || openDialog.visible || subDialog.visible || joinDialog.opened)
-                return
-            const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
-            const alt = (event.modifiers & Qt.AltModifier) !== 0
+            const plain = !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))
             root.poke()
-            if (event.key === Qt.Key_D && ctrl) {
-                event.accepted = true // sync readout toggle (Shortcut below); never forwarded to mpv
-            } else if (event.key === Qt.Key_O && ctrl) {
-                openDialog.open()
-                event.accepted = true
-            } else if (event.key === Qt.Key_F && !ctrl && !alt) {
+            event.accepted = true
+            if (event.key === Qt.Key_F && plain)
                 root.toggleFullscreen()
-                event.accepted = true
-            } else if (event.key === Qt.Key_Escape && root.fullscreen) {
-                root.toggleFullscreen()
-                event.accepted = true
-            } else if (mpv.sendKey(event.key, event.modifiers, event.text)) {
-                event.accepted = true
-            }
-        }
-
-        Shortcut {
-            sequence: "Ctrl+D"
-            onActivated: root.showSync = !root.showSync
+            else if (event.key === Qt.Key_Escape)
+                root.fullscreen && root.toggleFullscreen()
+            else if (event.key === Qt.Key_F1)
+                shortcutsSheet.open()
+            else if (mpv.hasMedia && plain && (event.key === Qt.Key_Space || event.key === Qt.Key_P))
+                syncCtl.togglePlay()
+            else
+                event.accepted = mpv.hasMedia && mpv.sendKey(event.key, event.modifiers, event.text)
         }
 
         Item {
             id: videoArea
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.right: parent.right
-            anchors.rightMargin: roomPanel.width // the panel is a sibling of keyRoot, so it can't be an anchor target
-
-        MpvItem {
-            id: mpv
             anchors.fill: parent
+            anchors.topMargin: root.fullscreen ? 0 : titleBar.height
+            anchors.bottomMargin: root.fullscreen ? 0 : bar.height
+            anchors.rightMargin: roomPanel.width
 
-            onShutdown: root.close()
-
-            Component.onCompleted: {
-                if (root.startupFile !== "")
-                    loadFile(root.startupFile)
+            MpvItem {
+                id: mpv
+                anchors.fill: parent
+                onShutdown: root.close()
             }
-        }
 
-        MouseArea {
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton
-            cursorShape: root.barVisible ? Qt.ArrowCursor : Qt.BlankCursor
-            onPressed: keyRoot.forceActiveFocus()
-            onPositionChanged: root.poke()
-            onClicked: root.poke()
-            onDoubleClicked: root.toggleFullscreen()
-
-            WheelHandler {
-                onWheel: event => {
-                    mpv.sendKeyName(event.angleDelta.y > 0 ? "WHEEL_UP" : "WHEEL_DOWN")
+            MouseArea {
+                anchors.fill: parent
+                enabled: mpv.hasMedia
+                hoverEnabled: true
+                cursorShape: root.barVisible ? Qt.ArrowCursor : Qt.BlankCursor
+                onPressed: keyRoot.forceActiveFocus()
+                onPositionChanged: root.poke()
+                onClicked: root.poke()
+                onDoubleClicked: root.toggleFullscreen()
+                onWheel: wheel => {
+                    mpv.setVolume(mpv.volume + (wheel.angleDelta.y > 0 ? 5 : -5))
                     root.poke()
                 }
             }
-        }
 
-        DropArea {
-            anchors.fill: parent
-            onDropped: drop => root.handleDrop(drop.urls)
-        }
-
-        Text {
-            anchors.centerIn: parent
-            visible: !mpv.hasMedia
-            color: Theme.textDim
-            font.pixelSize: 18
-            text: "Drop a video here, or press Ctrl+O"
-        }
-
-        // ---- controls bar -----------------------------------------------------
-        Rectangle {
-            id: bar
-
-            readonly property bool hovered: barHover.hovered
-
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 72
-            color: Theme.panel
-            opacity: root.barVisible ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity { NumberAnimation { duration: 150 } }
-
-            HoverHandler { id: barHover }
-
-            ColumnLayout {
+            LibraryView {
+                id: browser
                 anchors.fill: parent
-                anchors.leftMargin: 12
-                anchors.rightMargin: 12
-                anchors.topMargin: 6
-                anchors.bottomMargin: 6
-                spacing: 2
+                visible: !mpv.hasMedia
+                room: roomClient
+                library: library
+                onOpenRequested: openDialog.open()
+                onPlayRequested: path => root.openFile(path)
+                onJoinRequested: code => root.join(code)
+                onCopyRequested: root.copyInvite()
+            }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-
+            DropArea {
+                id: drop
+                anchors.fill: parent
+                onDropped: drop => root.handleDrop(drop.urls)
+                Rectangle {
+                    anchors.fill: parent
+                    visible: drop.containsDrag
+                    color: Qt.alpha(Theme.bg, 0.85)
+                    border.width: 2
+                    border.color: Theme.accent
                     Text {
-                        text: root.fmt(mpv.position)
+                        anchors.centerIn: parent
+                        text: "Drop to play"
                         color: Theme.text
-                        font.pixelSize: 12
-                        Layout.preferredWidth: 52
-                        horizontalAlignment: Text.AlignRight
-                    }
-
-                    FlatSlider {
-                        id: seekSlider
-                        Layout.fillWidth: true
-                        from: 0
-                        to: Math.max(1, mpv.duration)
-                        enabled: mpv.hasMedia && mpv.duration > 0
-                        onMoved: mpv.seek(value)
-
-                        Binding {
-                            target: seekSlider
-                            property: "value"
-                            value: mpv.position
-                            when: !seekSlider.pressed
-                        }
-                    }
-
-                    Text {
-                        text: root.fmt(mpv.duration)
-                        color: Theme.text
-                        font.pixelSize: 12
-                        Layout.preferredWidth: 52
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-
-                    FlatButton { text: "Open"; onClicked: openDialog.open() }
-                    FlatButton {
-                        text: mpv.paused || !mpv.hasMedia ? "▶" : "❚❚"
-                        onClicked: mpv.togglePause()
-                    }
-                    FlatButton {
-                        visible: !roomClient.connected
-                        text: "Watch together"
-                        onClicked: joinDialog.open()
-                    }
-                    FlatButton {
-                        visible: roomClient.connected
-                        text: "Room"
-                        active: root.panelOpen
-                        onClicked: root.panelOpen = !root.panelOpen
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    Text {
-                        visible: mpv.subDelay !== 0
-                        text: "Sub delay " + (mpv.subDelay > 0 ? "+" : "") + mpv.subDelay.toFixed(1) + " s"
-                        color: Theme.textDim
-                        font.pixelSize: 12
-                        Layout.rightMargin: 6
-                    }
-
-                    FlatButton {
-                        text: "Audio"
-                        active: trackPopup.opened && trackPopup.kind === "audio"
-                        onClicked: trackPopup.openFor("audio")
-                    }
-                    FlatButton {
-                        text: "Subs"
-                        active: trackPopup.opened && trackPopup.kind === "sub"
-                        onClicked: trackPopup.openFor("sub")
-                    }
-
-                    FlatButton {
-                        text: "⋯"
-                        active: settingsPopup.opened
-                        onClicked: settingsPopup.opened ? settingsPopup.close() : settingsPopup.open()
-                    }
-
-                    FlatButton {
-                        text: mpv.muted ? "Muted" : "Vol"
-                        active: mpv.muted
-                        onClicked: mpv.toggleMute()
-                    }
-                    FlatSlider {
-                        id: volumeSlider
-                        Layout.preferredWidth: 96
-                        from: 0
-                        to: 130
-                        onMoved: mpv.setVolume(value)
-
-                        Binding {
-                            target: volumeSlider
-                            property: "value"
-                            value: mpv.volume
-                            when: !volumeSlider.pressed
-                        }
-                    }
-
-                    FlatButton {
-                        text: root.fullscreen ? "Exit full" : "Full"
-                        onClicked: root.toggleFullscreen()
+                        font.family: Theme.font
+                        font.pixelSize: 18
                     }
                 }
             }
-        }
 
-        // ---- overlays ---------------------------------------------------------
-        ToastHost {
-            id: toastHost
-            anchors.top: parent.top
-            anchors.topMargin: 16
-            anchors.horizontalCenter: parent.horizontalCenter
-        }
+            // ---- overlays ----
+            Text {
+                anchors.centerIn: parent
+                visible: syncCtl.countdown > 0 && roomClient.connected && mpv.hasMedia
+                text: syncCtl.countdown
+                color: "white"
+                font.family: Theme.font
+                font.pixelSize: 120
+                style: Text.Outline
+                styleColor: "#99000000"
+            }
 
-        Text {
-            anchors.centerIn: parent
-            visible: syncCtl.countdown > 0 && roomClient.connected
-            text: syncCtl.countdown
-            color: "white"
-            font.pixelSize: 140
-            font.bold: true
-            style: Text.Outline
-            styleColor: "#aa000000"
-        }
-
-        Column {
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.margins: 12
-            spacing: 6
-
+            // Why nothing is moving.
             Rectangle {
-                visible: syncCtl.mediaWarning !== ""
-                width: warnText.implicitWidth + 24
-                height: 30
-                radius: Theme.radius
-                color: "#e6a67a1e"
+                id: holdup
+                readonly property string message: !roomClient.connected ? ""
+                    : !roomClient.online ? "Connection lost. Getting you back in…"
+                    : roomClient.autoPaused && roomClient.waitingNames.length > 0 ? "Waiting for " + roomClient.waitingNames.join(", ")
+                    : ""
+                visible: message !== ""
+                anchors.centerIn: parent
+                width: holdupText.implicitWidth + 32
+                height: 36
+                color: Theme.bar
+                border.color: Theme.line
                 Text {
-                    id: warnText
+                    id: holdupText
                     anchors.centerIn: parent
-                    text: "⚠ " + syncCtl.mediaWarning
-                    color: "white"
-                    font.pixelSize: Theme.fontSize
+                    text: holdup.message
+                    textFormat: Text.PlainText
+                    color: Theme.text
+                    font.family: Theme.font
+                    font.pixelSize: Theme.size
                 }
             }
 
-            Rectangle {
-                visible: root.showSync
-                width: syncText.implicitWidth + 20
-                height: 26
-                radius: Theme.radius
-                color: Theme.panel
-                Text {
-                    id: syncText
-                    anchors.centerIn: parent
-                    color: Theme.textDim
-                    font.pixelSize: 12
-                    font.family: "Consolas"
-                    text: roomClient.connected
-                          ? "drift " + (syncCtl.driftMs > 0 ? "+" : "") + syncCtl.driftMs.toFixed(0) + " ms"
-                            + "  RTT " + roomClient.rttMs.toFixed(0) + " ms"
-                            + "  offset " + roomClient.offsetMs.toFixed(0) + " ms"
-                            + (syncCtl.ready ? "" : "  (waiting)")
-                          : "not in a room"
+            Column {
+                x: 12
+                y: root.fullscreen && root.barVisible ? titleBar.height + 12 : 12
+                spacing: 4
+                Rectangle {
+                    visible: root.showSync || syncCtl.mediaWarning !== ""
+                    width: syncText.implicitWidth + 20
+                    height: syncText.implicitHeight + 10
+                    color: Theme.bar
+                    border.color: Theme.line
+                    Text {
+                        id: syncText
+                        anchors.centerIn: parent
+                        color: syncCtl.mediaWarning !== "" ? Theme.wait : Theme.text
+                        font.pixelSize: Theme.small
+                        font.family: Theme.font
+                        text: syncCtl.mediaWarning
+                              + (syncCtl.mediaWarning !== "" && root.showSync ? "\n" : "")
+                              + (!root.showSync ? "" : !roomClient.connected ? "Not in a room"
+                                 : "Drift " + syncCtl.driftMs.toFixed(0) + " ms, ping " + roomClient.rttMs.toFixed(0) + " ms")
+                    }
                 }
+                ToastHost { id: toastHost }
             }
         }
-        } // videoArea
     }
 
-    RoomPanel {
-        id: roomPanel
-        room: roomClient
-        sync: syncCtl
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: root.panelOpen && roomClient.connected ? 300 : 0
-        visible: width > 0
-        onLeaveRequested: roomClient.leave()
-        onCollapseRequested: { root.panelOpen = false; keyRoot.forceActiveFocus() }
-        onReleaseFocus: keyRoot.forceActiveFocus()
-        onNotify: text => root.showToast(text, false)
-    }
-
-    JoinDialog {
-        id: joinDialog
-        client: roomClient
-        overrideServer: cliServer
-        onClosed: keyRoot.forceActiveFocus()
-    }
-
-    TrackPopup {
-        id: trackPopup
+    PlayerBar {
+        id: bar
         player: mpv
+        sync: syncCtl
+        library: library
+        fullscreen: root.fullscreen
+        width: root.fullscreen ? parent.width - roomPanel.width : parent.width
+        y: parent.height - (root.barVisible ? height : 0)
+        visible: y < parent.height
+        Behavior on y { enabled: root.fullscreen; NumberAnimation { duration: 120 } }
+        onPlayRequested: path => root.openFile(path)
+        onStopRequested: root.stopPlayback()
+        onMenuRequested: kind => trackMenu.openFor(kind)
+        onFullscreenRequested: root.toggleFullscreen()
+    }
+
+    TitleBar {
+        id: titleBar
+        width: root.fullscreen ? parent.width - roomPanel.width : parent.width
+        y: root.barVisible ? 0 : -height
+        visible: y > -height
+        Behavior on y { enabled: root.fullscreen; NumberAnimation { duration: 120 } }
+        room: roomClient
+        caption: mpv.hasMedia ? library.titleOf(mpv.path) : "CouchSync"
+        captionButtons: frame.active
+        panelOpen: root.panelOpen
+        maximized: root.visibility === Window.Maximized
+        maxHovered: frame.maximizeHovered
+        maxPressed: frame.maximizePressed
+        onOpenRequested: openDialog.open()
+        onRoomRequested: root.roomButton()
+        onJoinRequested: joinPopup.open()
+        onSettingsRequested: settingsSheet.open()
+        onMinimizeRequested: root.showMinimized()
+        onMaximizeRequested: root.fullscreen ? root.toggleFullscreen() : root.toggleMaximized()
+        onCloseRequested: root.close()
+        HoverHandler { id: titleHover }
+    }
+
+    WindowFrame {
+        id: frame
+        window: root
+        titleBar: titleBar
+        maximizeButton: titleBar.maximizeButton
+        controls: titleBar.controls
+        borderColor: Theme.bevel ? Theme.bar : Theme.line
+        square: Theme.radius === 0
+        onMaximizeClicked: root.toggleMaximized()
+    }
+
+    TrackMenu {
+        id: trackMenu
+        player: mpv
+        speedAllowed: !roomClient.connected
+        x: bar.x + bar.width - width - 8
+        y: bar.y - height - 8
         onLoadSubtitleRequested: subDialog.open()
         onClosed: keyRoot.forceActiveFocus()
     }
 
     Popup {
-        id: settingsPopup
-        parent: Overlay.overlay
-        x: parent.width - width - 12
-        y: parent.height - 76 - height
-        padding: 10
+        id: joinPopup
+        property string problem
+        x: 90
+        y: titleBar.height
+        width: 300
+        padding: 12
         focus: true
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        onClosed: keyRoot.forceActiveFocus()
-
-        background: Rectangle {
-            color: Theme.panel
-            radius: Theme.radius
-            border.color: Theme.hover
+        background: Bevel { outlined: true; radius: 0; color: Theme.bar }
+        onOpened: {
+            problem = ""
+            codeField.text = browser.invite
+            codeField.forceActiveFocus()
         }
-
+        onClosed: keyRoot.forceActiveFocus()
         contentItem: Column {
-            spacing: 4
-
+            spacing: 8
+            RowLayout {
+                width: parent.width
+                spacing: 6
+                TextInputField { id: codeField; Layout.fillWidth: true; placeholderText: "Room code"; onAccepted: root.join(text) }
+                PushButton { text: "Join"; primary: true; enabled: codeField.text !== ""; onClicked: root.join(codeField.text) }
+            }
             Text {
-                text: "Settings"
-                color: Theme.textDim
-                font.pixelSize: 12
-                bottomPadding: 2
+                visible: joinPopup.problem !== ""
+                text: joinPopup.problem
+                color: Theme.wait
+                font.family: Theme.font
+                font.pixelSize: Theme.small
             }
+        }
+    }
 
-            Row {
-                spacing: 8
-                FlatCheck {
-                    text: "Hardware decoding"
-                    checked: mpv.hwdecEnabled
-                    onToggled: mpv.hwdecEnabled = !mpv.hwdecEnabled
-                }
-                Text {
-                    anchors.verticalCenter: parent.verticalCenter
-                    color: Theme.textDim
-                    font.pixelSize: 12
-                    text: (mpv.hwdecCurrent !== "" && mpv.hwdecCurrent !== "no")
-                          ? "(using " + mpv.hwdecCurrent + ")" : "(software)"
-                }
-            }
+    RoomPanel {
+        id: roomPanel
+        room: roomClient
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.topMargin: root.fullscreen ? 0 : titleBar.height
+        anchors.bottomMargin: root.fullscreen ? 0 : bar.height
+        width: root.panelOpen && roomClient.connected ? 280 : 0
+        visible: width > 0
+        onLeaveRequested: roomClient.isHost && roomClient.members.length > 1 ? leaveSheet.open() : roomClient.leave()
+        onReleaseFocus: keyRoot.forceActiveFocus()
+        onCopyRequested: root.copyInvite()
+    }
+
+    SettingsSheet {
+        id: settingsSheet
+        player: mpv
+        room: roomClient
+        onTop: root.onTop
+        onOnTopToggled: root.onTop = !root.onTop
+        onShortcutsRequested: shortcutsSheet.open()
+        onAboutToHide: keyRoot.forceActiveFocus()
+    }
+    ShortcutsSheet { id: shortcutsSheet; onAboutToHide: keyRoot.forceActiveFocus() }
+
+    Sheet {
+        id: leaveSheet
+        title: "Close the room?"
+        onAboutToHide: keyRoot.forceActiveFocus()
+        Text {
+            width: parent.width
+            text: "The room runs on your computer, so everyone else drops out when you leave."
+            color: Theme.dim
+            font.family: Theme.font
+            font.pixelSize: Theme.size
+            wrapMode: Text.Wrap
+        }
+        Row {
+            spacing: 10
+            PushButton { text: "Close room"; primary: true; onClicked: { leaveSheet.close(); roomClient.leave() } }
+            PushButton { text: "Stay"; onClicked: leaveSheet.close() }
         }
     }
 

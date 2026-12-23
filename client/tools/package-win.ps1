@@ -60,16 +60,15 @@ Run
 2. Double-click couchsync.exe. Open a video with Ctrl+O, the Open button,
    or by dragging a file onto the window.$redistNote
 
-Join a room
------------
-Everyone needs their own copy of the SAME video file.
-1. Click "Room" in the controls bar ("Watch together" dialog).
-2. Enter your name and the server address the host gave you (for example
-   wss://something.trycloudflare.com/ws), choose "Join room", and enter the
-   room code - or paste the couchsync:// invite link instead.
-3. Open the same video file; playback then stays in sync for everyone.
-To host, enter the server address and choose "Create room", then share the
-invite link. Rooms need a running CouchSync room server reachable over wss://.
+Watch together
+--------------
+Everyone needs CouchSync and their own copy of the SAME video file.
+1. Open the video and click "Start room". The invite is copied; send it to
+   your friends.
+2. Friends click "Join room", paste the code, and open the same file.
+No account or server is needed. The room closes when the host leaves.
+Messages pass, encrypted, through free public relays (HiveMQ, EMQX,
+Mosquitto), which come with no guarantee.
 
 Troubleshooting: run  couchsync.exe --check-tls  from a terminal; it should
 print "supportsSsl: true".
@@ -98,7 +97,11 @@ $rc = $LASTEXITCODE
 $out | ForEach-Object { Write-Host "  $_" }
 if ($rc -ne 0) { throw "couchsync.exe --check-tls failed (exit code $rc): TLS is not supported in the staged package" }
 
-Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal
+# The files can stay locked for a moment after the check above (process exit, virus scanner).
+for ($try = 1; ; $try++) {
+  try { Compress-Archive -Path $stage -DestinationPath $zip -CompressionLevel Optimal -Force -ErrorAction Stop; break }
+  catch { if ($try -ge 5) { throw }; Start-Sleep -Seconds 3 }
+}
 $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 "$hash  $name.zip" | Set-Content -Encoding ascii (Join-Path $OutDir 'SHA256SUMS.txt')
 

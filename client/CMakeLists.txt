@@ -1,5 +1,5 @@
-cmake_minimum_required(VERSION 3.21)
-project(couchsync VERSION 0.2.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.22)
+project(couchsync VERSION 0.3.0 LANGUAGES CXX)
 
 # App version shown in the UI and sent in hello.client. The release workflow overrides it
 # with -DCOUCHSYNC_VERSION=x.y.z taken from the tag vX.Y.Z.
@@ -37,6 +37,19 @@ if(COUCHSYNC_BUILD_SIM)
   add_subdirectory(tools/sim)
 endif()
 
+if(COUCHSYNC_BUILD_TESTS)
+  add_executable(test_room tests/test_room.cpp src/room/Room.h src/room/Room.cpp src/net/RelayCrypto.h src/net/RelayCrypto.cpp)
+  target_include_directories(test_room PRIVATE src/room src/net)
+  target_link_libraries(test_room PRIVATE Qt6::Core Qt6::Network)
+  if(MSVC)
+    target_compile_options(test_room PRIVATE /utf-8 /W4)
+  endif()
+  add_test(NAME test_room COMMAND test_room)
+  if(WIN32) # find the Qt DLLs without deploying
+    set_tests_properties(test_room PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+  endif()
+endif()
+
 # ---- libmpv -----------------------------------------------------------------
 set(MPV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/mpv" CACHE PATH
     "libmpv dev files (Windows: output of tools/fetch-mpv.ps1)")
@@ -64,8 +77,7 @@ endif()
 qt_add_executable(couchsync src/main.cpp)
 
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
-# Server presets for the "Watch together" dialog (qrc:/qt/qml/CouchSync/servers.json).
-set_source_files_properties(resources/servers.json PROPERTIES QT_RESOURCE_ALIAS servers.json)
+set_source_files_properties(resources/couchsync.png PROPERTIES QT_RESOURCE_ALIAS couchsync.png)
 
 qt_add_qml_module(couchsync
   URI CouchSync
@@ -73,28 +85,50 @@ qt_add_qml_module(couchsync
   QML_FILES
     qml/Main.qml
     qml/Theme.qml
-    qml/FlatButton.qml
-    qml/FlatSlider.qml
-    qml/TrackPopup.qml
-    qml/FlatField.qml
-    qml/FlatCheck.qml
-    qml/JoinDialog.qml
+    qml/Icon.qml
+    qml/IconButton.qml
+    qml/PushButton.qml
+    qml/Bevel.qml
+    qml/TitleBar.qml
+    qml/CaptionButton.qml
+    qml/TextInputField.qml
+    qml/ToggleRow.qml
+    qml/ThinSlider.qml
+    qml/Sheet.qml
+    qml/LibraryView.qml
+    qml/PlayerBar.qml
+    qml/TrackMenu.qml
+    qml/SettingsSheet.qml
+    qml/ShortcutsSheet.qml
     qml/RoomPanel.qml
     qml/ToastHost.qml
   RESOURCES
-    resources/servers.json
+    resources/couchsync.png
   SOURCES
     src/player/MpvItem.h src/player/MpvItem.cpp
+    src/player/Library.h src/player/Library.cpp
     src/player/SyncController.h src/player/SyncController.cpp
+    src/platform/WindowFrame.h src/platform/WindowFrame.cpp
     src/net/RoomClient.h src/net/RoomClient.cpp
+    src/net/RoomConn.h
     src/net/WsConn.h src/net/WsConn.cpp
+    src/net/MqttConn.h src/net/MqttConn.cpp
+    src/net/RelayCrypto.h src/net/RelayCrypto.cpp
+    src/net/RelayRoom.h src/net/RelayRoom.cpp
     src/net/SyncLog.h
+    src/room/Room.h src/room/Room.cpp
 )
+if(WIN32)
+  target_sources(couchsync PRIVATE resources/couchsync.rc) # exe icon
+  target_link_libraries(couchsync PRIVATE dwmapi)
+  # A media player, not a console program. --check-tls and --log-sync still write to redirected output.
+  set_target_properties(couchsync PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 
 target_link_libraries(couchsync PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL Qt6::Network mpv::mpv couchsync_sync)
 # src/player and src/net are needed because the generated qmltyperegistrations.cpp includes headers by basename.
 # (Qt WebSockets is not installed locally; src/net/WsConn is a small QSslSocket-based client with a QWebSocket-like API.)
-target_include_directories(couchsync PRIVATE src src/player src/net)
+target_include_directories(couchsync PRIVATE src src/player src/net src/platform)
 
 target_compile_definitions(couchsync PRIVATE COUCHSYNC_VERSION_STR="${COUCHSYNC_VERSION}")
 

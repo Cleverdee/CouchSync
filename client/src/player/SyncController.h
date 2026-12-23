@@ -61,6 +61,10 @@ public:
     bool logSync() const;
     void setLogSync(bool on);
 
+    // Play/pause button and Space. In a room, "play" only asks the room: everyone, this player
+    // included, then starts together at the scheduled moment. Pausing acts right away.
+    Q_INVOKABLE void togglePlay();
+
 signals:
     void playerChanged();
     void roomChanged();
@@ -89,6 +93,7 @@ private:
     void setCountdown(int c);
     void checkMedia();
     void maybeSendMedia();
+    bool atEnd() const;
 
     MpvItem *m_player = nullptr;
     RoomClient *m_room = nullptr;

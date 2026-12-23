@@ -21,7 +21,7 @@ QByteArray randomBytes(int n)
 
 }  // namespace
 
-WsConn::WsConn(QObject *parent) : QObject(parent)
+WsConn::WsConn(QObject *parent) : RoomConn(parent)
 {
     connect(&m_sock, &QAbstractSocket::connected, this, &WsConn::onConnected);
     connect(&m_sock, &QSslSocket::encrypted, this, &WsConn::onConnected);

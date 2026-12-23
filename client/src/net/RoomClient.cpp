@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RoomClient.h"
 
+#include "RelayRoom.h"
 #include "SyncLog.h"
 #include "WsConn.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QUrl>
 
@@ -18,6 +20,8 @@ using couchsync::syncLog;
 namespace {
 
 constexpr int kProtocol = 1;
+constexpr double kReconnectForMs = 60'000;
+constexpr int kReconnectEveryMs = 1'500;
 
 QString fmtTime(double sec)
 {
@@ -28,6 +32,17 @@ QString fmtTime(double sec)
     if (h > 0)
         return QStringLiteral("%1:%2:%3").arg(h).arg(m, 2, 10, QLatin1Char('0')).arg(ss, 2, 10, QLatin1Char('0'));
     return QStringLiteral("%1:%2").arg(m).arg(ss, 2, 10, QLatin1Char('0'));
+}
+
+// Accepts "example.com", "https://example.com" or a full ws(s):// URL.
+QString serverUrlFrom(const QString &text)
+{
+    const QString t = text.trimmed();
+    if (t.isEmpty() || t.startsWith(QLatin1String("ws://")) || t.startsWith(QLatin1String("wss://")))
+        return t;
+    const QString host = t.section(QStringLiteral("://"), -1).section(QLatin1Char('/'), 0, 0);
+    const bool plain = t.startsWith(QLatin1String("http://")) || host.startsWith(QLatin1String("localhost"));
+    return QStringLiteral("%1://%2/ws").arg(plain ? QStringLiteral("ws") : QStringLiteral("wss"), host);
 }
 
 // "host[:port]" from a ws:// URL string, for invite links.
@@ -48,33 +63,40 @@ RoomClient::RoomClient(QObject *parent) : QObject(parent)
 {
     m_pingTimer.setSingleShot(true);
     connect(&m_pingTimer, &QTimer::timeout, this, &RoomClient::sendPing);
+    m_reconnectTimer.setSingleShot(true);
+    connect(&m_reconnectTimer, &QTimer::timeout, this, &RoomClient::tryReconnect);
 }
 
 RoomClient::~RoomClient()
 {
-    if (m_ws)
-        m_ws->shutdown();
+    if (m_conn)
+        m_conn->shutdown();
 }
 
 QString RoomClient::savedName() const
 {
-    return QSettings().value(QStringLiteral("room/name")).toString();
+    const QString saved = QSettings().value(QStringLiteral("room/name")).toString().trimmed();
+    if (!saved.isEmpty())
+        return saved;
+    // First run: the first word of the Windows/Unix user name, so creating a room needs no form.
+    const QString user = qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER")).section(QLatin1Char(' '), 0, 0);
+    return user.isEmpty() ? QStringLiteral("Guest") : user.left(32);
 }
 
-QString RoomClient::savedServer() const
+QString RoomClient::customServer() const
 {
-    return QSettings().value(QStringLiteral("room/server"), QStringLiteral("ws://localhost:8787/ws")).toString();
+    return QSettings().value(QStringLiteral("room/customServer")).toString();
 }
 
 void RoomClient::setSavedName(const QString &name)
 {
-    QSettings().setValue(QStringLiteral("room/name"), name);
+    QSettings().setValue(QStringLiteral("room/name"), name.trimmed().left(32));
     emit savedChanged();
 }
 
-void RoomClient::setSavedServer(const QString &server)
+void RoomClient::setCustomServer(const QString &server)
 {
-    QSettings().setValue(QStringLiteral("room/server"), server);
+    QSettings().setValue(QStringLiteral("room/customServer"), serverUrlFrom(server));
     emit savedChanged();
 }
 
@@ -86,11 +108,19 @@ QVariantMap RoomClient::policy() const
     return p;
 }
 
-QString RoomClient::inviteLink() const
+QString RoomClient::prettyCode() const
+{
+    return m_serverUrl.isEmpty() ? RelayCrypto::prettyCode(m_roomCode) : m_roomCode;
+}
+
+QString RoomClient::inviteText() const
 {
     if (m_roomCode.isEmpty())
         return {};
-    return QStringLiteral("couchsync://join/%1/%2").arg(hostPortOf(m_serverUrl), m_roomCode);
+    const QString code = m_serverUrl.isEmpty()
+                             ? prettyCode()
+                             : QStringLiteral("couchsync://join/%1/%2").arg(hostPortOf(m_serverUrl), m_roomCode);
+    return QStringLiteral("Watch with me on CouchSync! Room code: %1").arg(code);
 }
 
 void RoomClient::copyText(const QString &text)
@@ -99,55 +129,114 @@ void RoomClient::copyText(const QString &text)
         cb->setText(text);
 }
 
-QVariantMap RoomClient::parseInvite(const QString &text) const
+QString RoomClient::clipboardInvite() const
 {
-    const QString t = text.trimmed();
-    static const QString prefix = QStringLiteral("couchsync://join/");
-    if (!t.startsWith(prefix, Qt::CaseInsensitive))
+    const QClipboard *cb = QGuiApplication::clipboard();
+    const QString text = cb ? cb->text().left(400) : QString();
+    if (!text.contains(QLatin1String("couchsync"), Qt::CaseInsensitive))
         return {};
-    const QStringList parts = t.mid(prefix.size()).split(QLatin1Char('/'), Qt::SkipEmptyParts);
-    if (parts.size() < 2)
-        return {};
-    const QString hostPort = parts.at(0);
-    const bool secure = hostPort.endsWith(QLatin1String(":443"));
-    QVariantMap m;
-    m[QStringLiteral("server")] = QStringLiteral("%1://%2/ws").arg(secure ? QStringLiteral("wss") : QStringLiteral("ws"), hostPort);
-    m[QStringLiteral("code")] = parts.at(1).toUpper();
-    return m;
+    static const QRegularExpression re(QStringLiteral("\\b([2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5})\\b"));
+    return re.match(text).captured(1);
 }
 
 // ---- connection lifecycle -------------------------------------------------------
 
-void RoomClient::createRoom(const QString &serverUrl, const QString &name, const QString &password)
+void RoomClient::createRoom()
 {
-    start(serverUrl, name, QString(), password);
+    startWith(customServer(), savedName(), QString(), QString());
 }
 
-void RoomClient::joinRoom(const QString &serverUrl, const QString &name, const QString &code,
-                          const QString &password)
+bool RoomClient::joinRoom(const QString &invite)
 {
-    start(serverUrl, name, code.trimmed().toUpper(), password);
+    static const QRegularExpression link(QStringLiteral("couchsync://join/([^/\\s]+)/([0-9A-Z]+)"),
+                                         QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression inText(QStringLiteral("\\b([2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5})\\b"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    if (const auto m = link.match(invite); m.hasMatch()) {
+        const QString host = m.captured(1);
+        const QString name = host.section(QLatin1Char(':'), 0, 0);
+        const bool local = name == QLatin1String("localhost") || name == QLatin1String("127.0.0.1");
+        startWith(QStringLiteral("%1://%2/ws").arg(local ? QStringLiteral("ws") : QStringLiteral("wss"), host),
+                  savedName(), m.captured(2).toUpper(), QString());
+        return true;
+    }
+    QString code = RelayCrypto::normalizeCode(invite);
+    if (code.isEmpty())
+        code = RelayCrypto::normalizeCode(inText.match(invite).captured(1));
+    if (!code.isEmpty() && RelayConn::isKnownRelay(code)) {
+        startWith(QString(), savedName(), code, QString());
+        return true;
+    }
+    // Room servers use 8-character codes.
+    const QString plain = invite.trimmed().toUpper();
+    if (plain.size() == 8 && !customServer().isEmpty()) {
+        startWith(customServer(), savedName(), plain, QString());
+        return true;
+    }
+    return false;
 }
 
-void RoomClient::start(const QString &serverUrl, const QString &name, const QString &code, const QString &password)
+void RoomClient::startWith(const QString &serverUrl, const QString &name, const QString &code, const QString &password)
 {
     if (m_connecting || m_inRoom)
         return;
     m_serverUrl = serverUrl.trimmed();
     m_helloName = name.trimmed();
-    m_helloRoom = code;
+    m_helloRoom = code.trimmed().toUpper();
+    if (m_serverUrl.isEmpty() && !m_helloRoom.isEmpty())
+        m_helloRoom = RelayCrypto::normalizeCode(m_helloRoom);
     m_helloPassword = password;
-    m_fatalHandled = false;
     m_connecting = true;
     emit connectingChanged();
-
     syncLog(QStringLiteral("connecting to %1 as '%2' (%3)")
-                .arg(m_serverUrl, m_helloName, code.isEmpty() ? QStringLiteral("create") : QStringLiteral("join ") + code));
-    m_ws = new WsConn(this);
-    connect(m_ws, &WsConn::opened, this, &RoomClient::onOpened);
-    connect(m_ws, &WsConn::closed, this, &RoomClient::onClosed);
-    connect(m_ws, &WsConn::textReceived, this, &RoomClient::onText);
-    m_ws->open(QUrl(m_serverUrl));
+                .arg(m_serverUrl.isEmpty() ? QStringLiteral("relay") : m_serverUrl, m_helloName,
+                     m_helloRoom.isEmpty() ? QStringLiteral("create") : QStringLiteral("join ") + m_helloRoom));
+    openConn();
+}
+
+void RoomClient::openConn()
+{
+    m_fatalHandled = false;
+    const auto attach = [this](RoomConn *conn) {
+        m_conn = conn;
+        connect(conn, &RoomConn::opened, this, &RoomClient::onOpened);
+        connect(conn, &RoomConn::closed, this, &RoomClient::onClosed);
+        connect(conn, &RoomConn::textReceived, this, &RoomClient::onText);
+    };
+    if (!m_serverUrl.isEmpty()) {
+        auto *c = new WsConn(this);
+        attach(c);
+        c->open(QUrl(m_serverUrl));
+    } else if (m_helloRoom.isEmpty()) {
+        auto *c = new RelayHostConn(this);
+        attach(c);
+        connect(c, &RelayHostConn::linkChanged, this, &RoomClient::setLinkUp);
+        c->open();
+    } else {
+        auto *c = new RelayConn(this);
+        attach(c);
+        connect(c, &RelayConn::linkChanged, this, &RoomClient::setLinkUp);
+        c->open(m_helloRoom);
+    }
+}
+
+void RoomClient::setLinkUp(bool up)
+{
+    if (m_linkUp == up)
+        return;
+    m_linkUp = up;
+    emit onlineChanged();
+}
+
+// The connection dropped mid-movie. Playback carries on against the clock we already have while we
+// try to get back in; only after kReconnectForMs does the user lose the room.
+void RoomClient::tryReconnect()
+{
+    if (!m_inRoom)
+        return;
+    syncLog(QStringLiteral("reconnecting to room %1").arg(m_roomCode));
+    m_helloRoom = m_roomCode;
+    openConn();
 }
 
 void RoomClient::leave()
@@ -160,11 +249,14 @@ void RoomClient::leave()
 
 void RoomClient::cleanup(bool emitLeft)
 {
-    if (m_ws) {
-        m_ws->shutdown(); // disconnects its signals; deletes itself
-        m_ws = nullptr;
+    if (m_conn) {
+        m_conn->shutdown(); // disconnects its signals; deletes itself
+        m_conn = nullptr;
     }
     m_pingTimer.stop();
+    m_reconnectTimer.stop();
+    m_reconnecting = false;
+    m_linkUp = true;
     const bool wasInRoom = m_inRoom;
     const bool wasConnecting = m_connecting;
     m_inRoom = false;
@@ -186,6 +278,7 @@ void RoomClient::cleanup(bool emitLeft)
         emit connectingChanged();
     if (wasInRoom)
         emit connectedChanged();
+    emit onlineChanged();
     emit roomChanged();
     emit membersChanged();
     emit policyChanged();
@@ -212,23 +305,34 @@ void RoomClient::onOpened()
 
 void RoomClient::onClosed(const QString &reason)
 {
-    const bool relevant = m_connecting || m_inRoom;
-    const bool wasInRoom = m_inRoom;
-    const bool already = m_fatalHandled;
-    syncLog(QStringLiteral("socket closed: %1").arg(reason));
-    if (relevant && !already) {
-        emit errorOccurred(wasInRoom ? QStringLiteral("disconnected") : QStringLiteral("connect_failed"),
-                           wasInRoom ? QStringLiteral("Disconnected from the server: %1").arg(reason)
-                                     : QStringLiteral("Could not connect: %1").arg(reason));
+    syncLog(QStringLiteral("connection closed: %1").arg(reason));
+    if (m_inRoom && !m_fatalHandled) {
+        const double now = couchsync::steadyNowMs();
+        if (!m_reconnecting) {
+            m_reconnecting = true;
+            m_reconnectUntil = now + kReconnectForMs;
+            emit onlineChanged();
+        }
+        if (now < m_reconnectUntil) {
+            m_pingTimer.stop();
+            if (m_conn)
+                m_conn->shutdown();
+            m_conn = nullptr;
+            m_reconnectTimer.start(kReconnectEveryMs);
+            return;
+        }
+        emit errorOccurred(QStringLiteral("disconnected"), QStringLiteral("Disconnected from the room: %1").arg(reason));
+    } else if (m_connecting && !m_fatalHandled) {
+        emit errorOccurred(QStringLiteral("connect_failed"), QStringLiteral("Couldn't connect: %1").arg(reason));
     }
     cleanup(true);
 }
 
 void RoomClient::send(const QJsonObject &obj)
 {
-    if (m_ws && m_ws->isOpen()) {
+    if (m_conn && m_conn->isOpen()) {
         m_sendRate.note(couchsync::steadyNowMs());
-        m_ws->sendText(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
+        m_conn->sendText(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Compact)));
     }
 }
 
@@ -264,9 +368,14 @@ void RoomClient::handleWelcome(const QJsonObject &o)
 {
     m_memberId = o.value(QStringLiteral("memberId")).toString();
     m_roomCode = o.value(QStringLiteral("room")).toString();
+    const bool again = m_inRoom;
     m_connecting = false;
     m_inRoom = true;
+    m_reconnecting = false;
+    m_linkUp = true;
+    m_state.reset(); // the welcome state always counts, whatever its seq
     m_clock.reset();
+    emit onlineChanged();
     syncLog(QStringLiteral("welcome: member=%1 room=%2 serverTime=%3")
                 .arg(m_memberId, m_roomCode)
                 .arg(o.value(QStringLiteral("serverTime")).toDouble(), 0, 'f', 1));
@@ -275,7 +384,7 @@ void RoomClient::handleWelcome(const QJsonObject &o)
     emit roomChanged();
     handleMembers(o.value(QStringLiteral("members")).toArray());
     handleState(o.value(QStringLiteral("state")).toObject(), true);
-    emit joined();
+    emit joined(again);
 
     // Ping schedule (couchsync::PingSchedule): burst, catch-up until the clock is ready, then steady.
     m_pings.reset();
@@ -401,7 +510,10 @@ void RoomClient::handleState(const QJsonObject &o, bool fromWelcome)
         const QString by = cause.value(QStringLiteral("by")).toString();
         const bool mine = (by == m_memberId);
         const QString who = nameOf(by);
-        if (!mine && !by.isEmpty()) {
+        // The server repeats the last cause when only waitingFor changed: announce an action once.
+        const bool repeat = prev && prev->playing == st.playing && prev->position == st.position
+                            && prev->serverTime == st.serverTime && ctype != QLatin1String("policy");
+        if (!mine && !by.isEmpty() && !repeat) {
             if (ctype == QLatin1String("play"))
                 emit toast(QStringLiteral("%1 resumed").arg(who));
             else if (ctype == QLatin1String("pause"))
@@ -430,6 +542,9 @@ void RoomClient::handleError(const QJsonObject &o)
         emit toast(message.isEmpty() ? QStringLiteral("Only the host can do that") : message);
         return;
     }
+    // A restarting server or a host that isn't back yet: keep trying until the deadline.
+    if (m_reconnecting && code == QLatin1String("room_not_found"))
+        return;
     // Everything else is fatal and followed by a close from the server.
     m_fatalHandled = true;
     emit errorOccurred(code, message.isEmpty() ? code : message);

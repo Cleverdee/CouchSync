@@ -1,13 +1,44 @@
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSslSocket>
 #include <QTextStream>
+#include <QTimer>
 
 #include <clocale>
+
+namespace {
+
+// Dev/test hook: COUCHSYNC_DEV="1000|some.qml.js();;2000|shot:C:/out.png" runs QML expressions against
+// the main window and saves screenshots at the given times (ms after start).
+void runDevScript(QObject *root, const QString &script)
+{
+    const QStringList steps = script.split(QStringLiteral(";;"), Qt::SkipEmptyParts);
+    for (const QString &step : steps) {
+        const QString js = step.section(QLatin1Char('|'), 1);
+        QTimer::singleShot(step.section(QLatin1Char('|'), 0, 0).toInt(), root, [root, js] {
+            if (js.startsWith(QLatin1String("shot:"))) {
+                if (auto *w = qobject_cast<QQuickWindow *>(root))
+                    w->grabWindow().save(js.mid(5));
+                return;
+            }
+            QQmlExpression e(qmlContext(root), root, js);
+            const QVariant v = e.evaluate();
+            if (e.hasError())
+                qWarning() << "dev script:" << e.error().toString();
+            else if (v.isValid())
+                qInfo().noquote() << "dev:" << v.toString();
+        });
+    }
+}
+
+}  // namespace
 
 int main(int argc, char *argv[])
 {
@@ -33,11 +64,12 @@ int main(int argc, char *argv[])
         return ok ? 0 : 1;
     }
 
+    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/qt/qml/CouchSync/couchsync.png")));
     QQuickStyle::setStyle(QStringLiteral("Basic")); // restyled dark in QML (see Theme.qml)
     // Qt resets the locale on startup; libmpv requires the C numeric locale.
     std::setlocale(LC_NUMERIC, "C");
 
-    // Command line: [file] [--server URL] [--create NAME | --join CODE NAME] [--password PW] [--log-sync] | --check-tls
+    // Command line (rooms go through a relay unless --server is given): [file] [--server URL] [--create NAME | --join CODE NAME] [--password PW] [--log-sync] | --check-tls
     // (the room flags exist for test automation and dev convenience).
     QString startupFile;
     QString cliServer, cliCreateName, cliJoinCode, cliJoinName, cliPassword;
@@ -74,6 +106,9 @@ int main(int argc, char *argv[])
         {QStringLiteral("logSync"), logSync},
     });
     engine.loadFromModule("CouchSync", "Main");
+
+    if (const QString dev = qEnvironmentVariable("COUCHSYNC_DEV"); !dev.isEmpty() && !engine.rootObjects().isEmpty())
+        runDevScript(engine.rootObjects().constFirst(), dev);
 
     return app.exec();
 }

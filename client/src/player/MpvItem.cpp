@@ -274,6 +274,8 @@ private:
 
 } // namespace
 
+static constexpr uint64_t kStillReply = 1; // reply_userdata of saveStill()
+
 MpvItem::MpvItem(QQuickItem *parent)
     : QQuickFramebufferObject(parent), m_core(std::make_shared<MpvCore>())
 {
@@ -293,8 +295,17 @@ MpvItem::MpvItem(QQuickItem *parent)
     mpv_set_option_string(mpv, "msg-level", "all=info");
     mpv_set_option_string(mpv, "input-default-bindings", "yes");
     mpv_set_option_string(mpv, "osd-level", "1"); // OSD is drawn by libmpv through the render API
+    mpv_set_option_string(mpv, "osd-bar", "no");      // the UI shows position and volume itself
+    mpv_set_option_string(mpv, "osd-font-size", "28");
+    mpv_set_option_string(mpv, "osd-on-seek", "no");
+    mpv_set_option_string(mpv, "keep-open", "yes");   // hold the last frame instead of unloading
+    mpv_set_option_string(mpv, "screenshot-jpeg-quality", "75");
     mpv_set_option_string(mpv, "resume-playback", "yes");
     mpv_set_option_string(mpv, "save-position-on-quit", "yes");
+    // Per file: position, tracks and subtitle timing. Not speed (a room nudges it) or volume (global, below).
+    mpv_set_option_string(mpv, "watch-later-options", "start,aid,sid,sub-delay,sub-files,audio-delay");
+    mpv_set_option_string(mpv, "volume",
+                          QByteArray::number(QSettings().value(QStringLiteral("player/volume"), 100).toInt()).constData());
     {
         const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/watch_later";
         QDir().mkpath(dir);
@@ -323,6 +334,8 @@ MpvItem::MpvItem(QQuickItem *parent)
     mpv_observe_property(mpv, 0, "idle-active", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG);
     mpv_observe_property(mpv, 0, "speed", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(mpv, 0, "eof-reached", MPV_FORMAT_FLAG);
+    mpv_observe_property(mpv, 0, "sub-scale", MPV_FORMAT_DOUBLE);
     mpv_set_wakeup_callback(mpv, onMpvWakeup, m_core.get());
 }
 
@@ -358,7 +371,15 @@ void MpvItem::loadFile(const QString &path)
         return;
     }
     saveWatchLater(); // remember where we were in the file being replaced
+    emit fileStarted(); // from here on, pause/seek events belong to the load, not to the user
+    setPaused(false);   // a newly opened file plays, even if the previous one was paused
     command({"loadfile", toMpvPath(path)});
+}
+
+void MpvItem::stop()
+{
+    saveWatchLater();
+    command({"stop"});
 }
 
 void MpvItem::setHwdecEnabled(bool enabled)
@@ -445,6 +466,20 @@ void MpvItem::resetSubDelay()
     setPropertyDouble("sub-delay", 0.0);
 }
 
+void MpvItem::setSubScale(double scale)
+{
+    setPropertyDouble("sub-scale", std::clamp(scale, 0.5, 2.5));
+}
+
+void MpvItem::saveStill(const QString &jpgPath)
+{
+    if (!m_core->mpv || m_shutdown)
+        return;
+    const QByteArray path = QDir::toNativeSeparators(jpgPath).toUtf8();
+    const char *cmd[] = {"screenshot-to-file", path.constData(), "video", nullptr};
+    mpv_command_async(m_core->mpv, kStillReply, cmd);
+}
+
 bool MpvItem::sendKey(int qtKey, int modifiers, const QString &text)
 {
     const QString name = mpvKeyName(qtKey, Qt::KeyboardModifiers::fromInt(modifiers), text);
@@ -463,7 +498,9 @@ void MpvItem::saveWatchLater()
 {
     if (!m_core->mpv || m_shutdown || !m_hasMedia)
         return;
-    const char *cmd[] = {"write-watch-later-config", nullptr};
+    // Finished (or into the credits): start from the beginning next time.
+    const bool finished = m_duration > 0 && currentPosition() > m_duration * 0.97;
+    const char *cmd[] = {finished ? "delete-watch-later-config" : "write-watch-later-config", nullptr};
     mpv_command(m_core->mpv, cmd); // synchronous: must finish before shutdown
 }
 
@@ -528,6 +565,7 @@ void MpvItem::processEvents()
                 }
             } else if (name == "volume") {
                 m_volume = prop->format == MPV_FORMAT_DOUBLE ? *static_cast<double *>(prop->data) : 100.0;
+                QSettings().setValue(QStringLiteral("player/volume"), qRound(m_volume));
                 emit volumeChanged();
             } else if (name == "mute") {
                 if (prop->format == MPV_FORMAT_FLAG) {
@@ -563,6 +601,14 @@ void MpvItem::processEvents()
                     m_speed = *static_cast<double *>(prop->data);
                     emit speedChanged();
                 }
+            } else if (name == "eof-reached") {
+                m_eofReached = prop->format == MPV_FORMAT_FLAG && *static_cast<int *>(prop->data) != 0;
+                emit eofReachedChanged();
+            } else if (name == "sub-scale") {
+                if (prop->format == MPV_FORMAT_DOUBLE) {
+                    m_subScale = *static_cast<double *>(prop->data);
+                    emit subScaleChanged();
+                }
             } else if (name == "hwdec-current") {
                 const char *value = prop->format == MPV_FORMAT_STRING ? *static_cast<char **>(prop->data) : nullptr;
                 qInfo() << "hwdec-current:" << (value && *value ? value : "(none)");
@@ -592,10 +638,18 @@ void MpvItem::processEvents()
             m_fileName = fn ? QString::fromUtf8(fn) : QString();
             if (fn)
                 mpv_free(fn);
+            char *path = mpv_get_property_string(mpv, "path");
+            m_path = path ? QDir::fromNativeSeparators(QString::fromUtf8(path)) : QString();
+            if (path)
+                mpv_free(path);
             m_fileLoaded = true;
             emit fileLoadedChanged();
             break;
         }
+        case MPV_EVENT_COMMAND_REPLY:
+            if (ev->reply_userdata == kStillReply && ev->error >= 0)
+                emit stillSaved();
+            break;
         case MPV_EVENT_SEEK:
             emit seekStarted();
             break;
@@ -611,8 +665,10 @@ void MpvItem::processEvents()
         }
         case MPV_EVENT_END_FILE: {
             const auto *ef = static_cast<mpv_event_end_file *>(ev->data);
-            if (ef->reason == MPV_END_FILE_REASON_ERROR)
+            if (ef->reason == MPV_END_FILE_REASON_ERROR) {
                 qWarning() << "playback error:" << mpv_error_string(ef->error);
+                emit loadFailed(QString::fromUtf8(mpv_error_string(ef->error)));
+            }
             if (m_fileLoaded) {
                 m_fileLoaded = false;
                 m_fileName.clear();

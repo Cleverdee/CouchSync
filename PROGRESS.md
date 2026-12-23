@@ -47,3 +47,11 @@
 
 ## After M2 (agreed)
 - Release workflow (tag `v*` → build → GitHub Release with zip + SHA256) and in-app update-available banner. Full auto-update comes in M6.
+
+## One-click rooms + new player UI: DONE (2026-12-23, v0.3.0, not released)
+- Rooms without a server: `src/room/Room` (host runs the room), `src/net/RelayRoom`, `MqttConn`, `RelayCrypto`. Tested with two instances on one PC over the real relays, including dropped connections on both sides. **Not yet tested between two PCs.**
+- New UI: five skins, custom title bar (`src/platform/WindowFrame`), Continue watching home screen (`src/player/Library`), settings, shortcuts, subtitle/audio menu, previous/next file in the folder.
+- Tests: `test_room` (room rules + encryption) added to ctest.
+- docs/PROTOCOL.md was emptied in commit aeda79a; restored and extended.
+- Dev hooks (environment variables): `COUCHSYNC_DEV` scripts the UI and takes screenshots, `COUCHSYNC_RELAY_PROXY` sends relay traffic through a local port.
+- Next: two-PC test over the internet, then release v0.3.0. After that M3 (different files) or M4 (stream from the host; today everyone needs their own copy).

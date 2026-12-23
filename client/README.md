@@ -1,8 +1,8 @@
-# CouchSync client (M0: libmpv in Qt Quick)
+# CouchSync client
 
 ## Windows build
 
-1. Install Visual Studio 2022 Build Tools with the "Desktop development with C++" workload, plus CMake (>= 3.21) and 7-Zip.
+1. Install Visual Studio 2022 Build Tools with the "Desktop development with C++" workload, plus CMake (>= 3.22) and 7-Zip.
 2. Install Qt 6.8 (online installer) with the **MSVC 2022 64-bit** kit.
 3. Open an "x64 Native Tools Command Prompt for VS 2022" (or a VS Developer PowerShell with x64) and fetch libmpv:
    ```
@@ -43,15 +43,6 @@ client\build\windows-msvc\Release\couchsync_sim.exe [--server ws://127.0.0.1:878
 - An unimpaired observer connection provides the ground truth (the server's room state and a precise server clock); drift is measured as model position minus the server's expected position at true server time, not the engine's own estimate.
 - The built-in scenario takes about 85 s. `scenarios/ideal.json` (no jitter, skew or loss) is a sanity check for the simulator itself. Exit code 0 = all assertions passed, 1 = assertion failed, 2 = setup error.
 
-## Server presets
+## Rooms from the command line
 
-The "Watch together" dialog lists the servers in `client/resources/servers.json` (compiled into the app as a Qt resource). To add one, append an entry and rebuild:
-
-```json
-{"servers":[
-  {"name":"This PC (local)","url":"ws://localhost:8787/ws"},
-  {"name":"Official (Oracle)","url":"wss://example.duckdns.org/ws"}
-]}
-```
-
-`name` is the label shown in the picker, `url` must be a full `ws://` or `wss://` address. The dialog also offers "Custom…" for any other address (an `https://…` address is converted to `wss://…/ws` automatically). `--server URL` on the command line overrides the selection for that run.
+`couchsync [file] --create NAME` or `couchsync [file] --join CODE NAME` uses the public relays. Add `--server ws://localhost:8787/ws` to use a room server instead, and `--log-sync` to print the drift.

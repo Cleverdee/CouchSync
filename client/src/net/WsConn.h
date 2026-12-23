@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "RoomConn.h"
+
 #include <QByteArray>
-#include <QObject>
 #include <QSslSocket>
 #include <QString>
 #include <QUrl>
@@ -15,23 +16,17 @@
 //
 // Lifetime: call shutdown() instead of deleting; the object flushes a close frame and
 // deletes itself.
-class WsConn : public QObject
+class WsConn : public RoomConn
 {
     Q_OBJECT
 public:
     explicit WsConn(QObject *parent = nullptr);
 
     void open(const QUrl &url); // ws:// or wss://
-    void sendText(const QString &text);
-    bool isOpen() const { return m_state == State::Open; }
+    void sendText(const QString &text) override;
+    bool isOpen() const override { return m_state == State::Open; }
     // Sends a close frame, disconnects all signals and deletes itself shortly after.
-    void shutdown();
-
-signals:
-    void opened();
-    void textReceived(const QString &text);
-    // Emitted once when the connection fails or ends (not after shutdown()).
-    void closed(const QString &reason);
+    void shutdown() override;
 
 private:
     enum class State { Idle, Connecting, Handshake, Open };

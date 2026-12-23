@@ -1,8 +1,15 @@
 # CouchSync
 
-**Watch movies with friends, properly in sync.** CouchSync is a desktop media player (built on mpv, so it plays just about anything) with watch-together built in. Invite friends with a link. They can either stream what you're playing, or open their own copy of the same movie — even a different release, encode or frame rate — and CouchSync lines it up automatically.
+**Watch movies with friends, properly in sync.** CouchSync is a desktop media player (built on mpv, so it plays just about anything) with watch-together built in. Send friends a room code, open the same film, and it stays in step for everyone.
 
-> **Status: design phase.** Nothing is built yet. See [`docs/DESIGN.md`](docs/DESIGN.md) for how it will work and [`docs/ROADMAP.md`](docs/ROADMAP.md) for the build order.
+> **Status: early, but it works.** Playback, rooms and sync are in. Everyone still needs their own copy of the same file; streaming from the host and matching different releases come next (see [`docs/ROADMAP.md`](docs/ROADMAP.md)).
+
+## How to use it
+
+1. Open a video, then click **Start room**. The invite is copied for you.
+2. Send it to your friends. They open CouchSync, click **Join room**, paste the code, and open the same video.
+
+No account and no server. The room runs in your app, and messages pass, encrypted, through free public relays. Those relays come with no guarantee; if you prefer your own server, see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ## Why another one?
 
@@ -13,19 +20,21 @@ Syncplay works, but it feels janky:
 | Remote-controls an external player and polls it | The player is built in, so it knows the exact playback position |
 | Fixes drift by seeking (stutters, rewinds) | Fixes small drift by speeding up or slowing down by a few percent, so nobody notices; seeks only for big jumps |
 | No clock sync between people | NTP-style clock sync, so "position 12:04" means the same moment for everyone |
-| Different files: just a name/size warning | Different files are aligned by audio fingerprint (different encodes, PAL speed-up, even different cuts) |
-| Everyone needs their own file | Friends without the file can stream it from the host |
+| Different files: just a name/size warning | *(planned)* Different files are aligned by audio fingerprint (different encodes, PAL speed-up, even different cuts) |
+| Everyone needs their own file | *(planned)* Friends without the file can stream it from the host |
 
-## Planned features
+## Features
 
-- Plays everything mpv plays, with hardware decoding
-- Rooms with invite links / codes, no account needed
-- Smooth sync: clock sync + speed-based drift correction + "wait for everyone" on buffering
-- **Same file or a similar file**: automatic alignment by audio fingerprint, with a manual nudge as fallback
-- **Stream from host**: send your original file, or a lower-bitrate version transcoded on the fly with your GPU
-- Text chat, reactions, optional voice chat
-- Per-person subtitles and audio tracks
-- Self-hostable server
+- Plays everything mpv plays; hardware decoding is optional
+- Rooms with a code: no account, no server
+- Smooth sync: clock sync, small speed corrections, and waiting for whoever is buffering
+- Continue watching screen, five skins, room chat, your own subtitles and audio track
+
+## Planned
+
+- Same film, different file: automatic alignment by audio fingerprint
+- Stream from the host to friends who don't have the file
+- Reactions, voice chat
 
 ## Platform
 

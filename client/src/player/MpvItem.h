@@ -29,6 +29,9 @@ class MpvItem : public QQuickFramebufferObject
     Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool fileLoaded READ fileLoaded NOTIFY fileLoadedChanged)
     Q_PROPERTY(QString fileName READ fileName NOTIFY fileLoadedChanged)
+    Q_PROPERTY(QString path READ path NOTIFY fileLoadedChanged)
+    Q_PROPERTY(bool eofReached READ eofReached NOTIFY eofReachedChanged) // held on the last frame
+    Q_PROPERTY(double subScale READ subScale NOTIFY subScaleChanged)
     Q_PROPERTY(bool hwdecEnabled READ hwdecEnabled WRITE setHwdecEnabled NOTIFY hwdecEnabledChanged)
     Q_PROPERTY(QString hwdecCurrent READ hwdecCurrent NOTIFY hwdecCurrentChanged)
 
@@ -53,12 +56,17 @@ public:
     bool fileLoaded() const { return m_fileLoaded; }
     QString fileName() const { return m_fileName; } // basename of the loaded file (stable, unlike media-title)
 
+    QString path() const { return m_path; } // full path or URL of the loaded file
+    bool eofReached() const { return m_eofReached; }
+    double subScale() const { return m_subScale; }
+
     bool hwdecEnabled() const { return m_hwdecEnabled; }
     void setHwdecEnabled(bool enabled);
     QString hwdecCurrent() const { return m_hwdecCurrent; } // "" / "no" = software
 
     // `path` may be a local path, a file:// URL or another URL.
     Q_INVOKABLE void loadFile(const QString &path);
+    Q_INVOKABLE void stop(); // unloads the file (its position is remembered)
     Q_INVOKABLE void togglePause();
     Q_INVOKABLE void seek(double seconds); // absolute
     // Used by the sync controller (engine-issued commands).
@@ -75,6 +83,8 @@ public:
     Q_INVOKABLE void addSubtitle(const QString &path);
     Q_INVOKABLE void adjustSubDelay(double delta);
     Q_INVOKABLE void resetSubDelay();
+    Q_INVOKABLE void setSubScale(double scale);
+    void saveStill(const QString &jpgPath); // current frame without subtitles, written in the background
     // Forwards a Qt key event to mpv's input system. Returns true if it was sent.
     Q_INVOKABLE bool sendKey(int qtKey, int modifiers, const QString &text);
     Q_INVOKABLE void sendKeyName(const QString &mpvKey);
@@ -100,6 +110,10 @@ signals:
     void bufferingChanged();
     void speedChanged();
     void fileLoadedChanged();
+    void eofReachedChanged();
+    void subScaleChanged();
+    void stillSaved();
+    void loadFailed(const QString &reason);
     void hwdecEnabledChanged();
     void hwdecCurrentChanged();
     // mpv events, for SyncController.
@@ -127,6 +141,9 @@ private:
     double m_speed = 1.0;
     bool m_fileLoaded = false;
     QString m_fileName;
+    QString m_path;
+    bool m_eofReached = false;
+    double m_subScale = 1.0;
     bool m_hwdecEnabled = false;
     QString m_hwdecCurrent;
     bool m_shutdown = false;
