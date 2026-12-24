@@ -40,6 +40,8 @@ Item {
         check: "M5 12.5 L10 17.5 L19 7",
         leave: "M10 4 H5 V20 H10 M10 12 H20 M16 8 L20 12 L16 16",
         chevron: "M9 5 L16 12 L9 19",
+        "panel-open": "M3.5 5 H20.5 V19 H3.5 Z M15 5 V19 M10.5 9 L7.5 12 L10.5 15",
+        "panel-close": "M3.5 5 H20.5 V19 H3.5 Z M15 5 V19 M7.5 9 L10.5 12 L7.5 15",
         keyboard: "M3 6.5 H21 V17.5 H3 Z M6.5 10 H7 M10 10 H10.5 M13.5 10 H14 M17 10 H17.5 M8 14 H16"
     })
 

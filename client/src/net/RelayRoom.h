@@ -2,6 +2,7 @@
 #pragma once
 
 #include "RelayCrypto.h"
+#include "ReplayWindow.h"
 #include "RoomConn.h"
 
 #include <QHash>
@@ -11,6 +12,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <vector>
 #include <optional>
 
 class MqttConn;
@@ -30,24 +32,29 @@ public:
 
     void start(MqttConn *existing = nullptr);  // `existing`: an already opened connection to reuse
     void send(const QString &suffix, const QJsonObject &envelope);
-    bool isUp() const { return m_up; }
+    bool isUp() const;
 
 signals:
-    void up();    // subscribed; also after every reconnect
-    void down();
+    void up();    // a relay is connected; once per relay, and again after every reconnect
+    void down();  // the last one is gone
     void received(const QJsonObject &envelope);
 
 private:
-    void attach(MqttConn *conn);
-    void retry();
+    struct Leg {
+        QPointer<MqttConn> conn;
+        QTimer *retry = nullptr;
+        int retryMs = 500;
+        bool up = false;
+    };
+
+    void connectLeg(std::size_t i);
+    void publish(const QString &topic, const QByteArray &sealed);
+    void attach(std::size_t i, MqttConn *conn);
 
     RelayCrypto m_crypto;
     int m_slot;
     QString m_inbox;
-    QPointer<MqttConn> m_mqtt;
-    QTimer m_retryTimer;
-    int m_retryMs = 500;
-    bool m_up = false;
+    std::vector<Leg> m_legs;  // one per relay
 };
 
 // The host's side: finds a relay, makes the invite code, runs the Room and serves the guests.
@@ -71,7 +78,8 @@ private:
     struct Guest {
         QString session;
         QString memberId;
-        double lastIn = -1;
+        QJsonObject welcome;
+        ReplayWindow window;
         double lastOut = 0;
         double lastSeenMs = 0;
     };
@@ -82,6 +90,7 @@ private:
     void sendToGuest(const QString &guestId, const QString &session, const QJsonObject &msg);
     void dropGuest(const QString &guestId);
     void sweep();
+    void refreshGuests();
 
     QHash<int, QPointer<MqttConn>> m_candidates;
     QTimer m_nextCandidate;
@@ -94,6 +103,7 @@ private:
     QHash<QString, Guest> m_guests;
     QSet<QString> m_seenSessions;  // a replayed hello must not open a second session
     QTimer m_sweep;
+    int m_sweeps = 0;
 };
 
 // A guest's side.
@@ -121,7 +131,9 @@ private:
 
     RelayLink *m_link = nullptr;
     QString m_session;
-    double m_lastIn = -1;
+    ReplayWindow m_window;
+    QJsonObject m_hello;
+    double m_helloMs = 0;
     double m_lastOut = 0;
     double m_startedMs = 0;
     double m_lastHeardMs = 0;

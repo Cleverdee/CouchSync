@@ -8,6 +8,7 @@ Sheet {
 
     property MpvItem player
     property RoomClient room
+    property UpdateChecker updates
     property bool onTop
     signal onTopToggled()
     signal shortcutsRequested()
@@ -116,12 +117,36 @@ Sheet {
             on: sheet.onTop
             onToggledByUser: sheet.onTopToggled()
         }
+        ToggleRow {
+            width: parent.width
+            text: "Look for updates when CouchSync starts"
+            on: sheet.updates.automatic
+            onToggledByUser: sheet.updates.automatic = !sheet.updates.automatic
+        }
+    }
+
+    RowLayout {
+        width: parent.width
+        spacing: 10
+        Label {
+            Layout.fillWidth: true
+            elide: Text.ElideRight
+            color: sheet.updates.state === UpdateChecker.Failed ? Theme.wait : Theme.dim
+            text: sheet.updates.state === UpdateChecker.Available ? "CouchSync " + sheet.updates.version + " is out. You have " + Qt.application.version + "."
+                : sheet.updates.state === UpdateChecker.Failed ? "Couldn't check. Try again in a while."
+                : "CouchSync " + Qt.application.version + (sheet.updates.state === UpdateChecker.UpToDate ? ", the newest version" : "")
+        }
+        PushButton {
+            readonly property bool found: sheet.updates.state === UpdateChecker.Available
+            primary: found
+            enabled: sheet.updates.state !== UpdateChecker.Checking
+            text: found ? "Download" : enabled ? "Check for updates" : "Checking…"
+            onClicked: found ? sheet.updates.openDownloadPage() : sheet.updates.check()
+        }
     }
 
     RowLayout {
         width: parent.width
         PushButton { text: "Keyboard shortcuts"; onClicked: { sheet.close(); sheet.shortcutsRequested() } }
-        Item { Layout.fillWidth: true }
-        Label { text: "CouchSync " + Qt.application.version; font.pixelSize: Theme.small }
     }
 }

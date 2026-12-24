@@ -15,7 +15,7 @@ class MqttConn : public QObject
 public:
     explicit MqttConn(QObject *parent = nullptr);
 
-    void open(const QString &host, quint16 port);
+    void open(const QString &host, quint16 port, quint16 localProxy = 0);
     void subscribe(const QString &topic);
     void publish(const QString &topic, const QByteArray &payload);
     bool isOpen() const { return m_open; }

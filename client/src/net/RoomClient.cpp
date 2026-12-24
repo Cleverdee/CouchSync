@@ -20,7 +20,7 @@ using couchsync::syncLog;
 namespace {
 
 constexpr int kProtocol = 1;
-constexpr double kReconnectForMs = 60'000;
+constexpr double kReconnectForMs = 600'000;
 constexpr int kReconnectEveryMs = 1'500;
 
 QString fmtTime(double sec)

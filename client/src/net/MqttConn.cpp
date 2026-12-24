@@ -9,6 +9,7 @@ constexpr int kKeepAliveMs = 10'000;
 constexpr int kKeepAliveHeaderS = 30;
 constexpr int kConnectTimeoutMs = 10'000;
 constexpr qsizetype kMaxPacket = 64 * 1024;
+constexpr qint64 kMaxBacklog = 16 * 1024;
 
 QByteArray mqttString(const QByteArray &s)
 {
@@ -32,12 +33,11 @@ MqttConn::MqttConn(QObject *parent) : QObject(parent)
     connect(&m_connectTimeout, &QTimer::timeout, this, [this] { finish(QStringLiteral("connection timed out")); });
 }
 
-void MqttConn::open(const QString &host, quint16 port)
+void MqttConn::open(const QString &host, quint16 port, quint16 localProxy)
 {
     m_connectTimeout.start(kConnectTimeoutMs);
-    // Dev/test hook: go through a local TCP proxy, to try out dropped connections.
-    if (const int proxy = qEnvironmentVariableIntValue("COUCHSYNC_RELAY_PROXY"); proxy > 0)
-        m_sock.connectToHostEncrypted(QStringLiteral("127.0.0.1"), static_cast<quint16>(proxy), host);
+    if (localProxy > 0)
+        m_sock.connectToHostEncrypted(QStringLiteral("127.0.0.1"), localProxy, host);
     else
         m_sock.connectToHostEncrypted(host, port);
 }
@@ -64,7 +64,8 @@ void MqttConn::subscribe(const QString &topic)
 
 void MqttConn::publish(const QString &topic, const QByteArray &payload)
 {
-    if (m_open)
+    // On a stalled connection, old messages would only delay the new ones: another relay has them.
+    if (m_open && m_sock.bytesToWrite() + m_sock.encryptedBytesToWrite() < kMaxBacklog)
         packet(0x30, mqttString(topic.toUtf8()) + payload);
 }
 
@@ -180,7 +181,7 @@ void MqttConn::shutdown()
         packet(0xe0, {});  // DISCONNECT
         // Blocks briefly so a goodbye still gets out while the app is quitting.
         m_sock.flush();
-        m_sock.waitForBytesWritten(300);
+        m_sock.waitForBytesWritten(150);
     }
     m_open = false;
     m_finished = true;

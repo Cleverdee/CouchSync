@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The in-app room (Room) and relay encryption/invite codes (RelayCrypto). No network.
 #include "RelayCrypto.h"
+#include "ReplayWindow.h"
 #include "Room.h"
 
 #include <QCoreApplication>
@@ -132,6 +133,23 @@ void testCrypto()
     }
 }
 
+void testReplayWindow()
+{
+    ReplayWindow w;
+    CHECK(w.accept(1, "hello"));
+    CHECK(!w.accept(1, "hello"));  // the copy from another relay
+    CHECK(w.accept(3, "status"));
+    CHECK(!w.accept(2, "status"));  // late and out of date
+    CHECK(w.accept(5, "intent.play"));
+    CHECK(!w.accept(4, "intent.pause"));
+    CHECK(w.accept(8, "status"));
+    CHECK(w.accept(6, "chat") && w.accept(7, "intent.setPolicy"));  // late but still wanted
+    CHECK(!w.accept(6, "chat"));
+    CHECK(w.accept(100, "chat") && w.accept(37, "chat") && !w.accept(36, "chat"));  // too old to tell
+    CHECK(!w.accept(37, "chat") && !w.accept(0, "chat") && !w.accept(-5, "chat"));
+    CHECK(w.accept(1000, "chat") && !w.accept(100, "chat"));
+}
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -139,6 +157,7 @@ int main(int argc, char **argv)
     QCoreApplication app(argc, argv);
     testRoom();
     testCrypto();
+    testReplayWindow();
     std::printf(g_failures ? "%d FAILED\n" : "ok\n", g_failures);
     return g_failures ? 1 : 0;
 }

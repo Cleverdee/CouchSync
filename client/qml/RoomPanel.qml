@@ -3,24 +3,32 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import CouchSync
 
-// Right-hand room panel: invite, who's here, chat.
-Rectangle {
+// Right-hand room panel: invite, who's here, chat. Closing it only hides it (width 0); the content
+// keeps its size, so the chat isn't laid out again and stays where it was.
+Item {
     id: panel
 
     property RoomClient room
+    readonly property int openWidth: 300
+    property bool rulesOpen: false
     signal leaveRequested()
     signal releaseFocus()
     signal copyRequested()
+    signal closeRequested()
+    signal volumeKey(int step)
 
     function addChat(name, text, mine) {
+        const follow = mine || chatList.atYEnd // don't pull someone away from older messages
         chatModel.append({ who: name, body: text, mine: mine })
         if (chatModel.count > 200)
             chatModel.remove(0)
-        chatList.positionViewAtEnd()
+        if (follow)
+            chatList.toEnd()
     }
     function clearChat() { chatModel.clear() }
 
-    color: Theme.bg
+    clip: true
+    onVisibleChanged: if (visible) chatList.toEnd()
 
     component Label: Text {
         color: Theme.text
@@ -32,29 +40,50 @@ Rectangle {
     component Rule: Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
 
     ListModel { id: chatModel }
+    Rectangle { width: panel.openWidth; height: parent.height; color: Theme.bg }
     Rectangle { width: 1; height: parent.height; color: Theme.line; z: 1 }
 
     ColumnLayout {
-        anchors.fill: parent
-        anchors.leftMargin: 1
+        x: 1
+        width: panel.openWidth - 1
+        height: parent.height
         spacing: 0
 
-        // ---- invite ----
+        // ---- header ----
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 40
             color: Theme.bar
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 12
+                anchors.leftMargin: 6
                 anchors.rightMargin: 6
-                spacing: 6
-                Label { Layout.fillWidth: true; text: panel.room.prettyCode; font.family: "Consolas"; font.pixelSize: 15 }
-                PushButton { text: "Copy invite"; onClicked: panel.copyRequested() }
+                spacing: 4
+                IconButton { iconName: "panel-close"; tip: "Hide this panel"; onClicked: panel.closeRequested() }
+                Label { Layout.fillWidth: true; Layout.leftMargin: 4; text: "Room" }
+                IconButton {
+                    visible: panel.room.isHost
+                    iconName: "settings"
+                    tip: "Room settings"
+                    active: panel.rulesOpen
+                    onClicked: panel.rulesOpen = !panel.rulesOpen
+                }
                 IconButton { iconName: "leave"; tip: panel.room.isHost ? "Close room" : "Leave room"; onClicked: panel.leaveRequested() }
             }
         }
         Rule { }
+
+        // ---- invite ----
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.topMargin: 10
+            Layout.bottomMargin: 4
+            Label { Layout.fillWidth: true; text: panel.room.prettyCode; font.family: "Consolas"; font.pixelSize: 16 }
+            PushButton { text: "Copy invite"; onClicked: panel.copyRequested() }
+        }
 
         // ---- members ----
         ListView {
@@ -100,18 +129,18 @@ Rectangle {
             Layout.fillHeight: false
             Layout.leftMargin: 12
             Layout.rightMargin: 12
-            Layout.topMargin: 6
-            Layout.bottomMargin: 8
+            Layout.topMargin: 4
+            Layout.bottomMargin: 6
             spacing: 0
             ToggleRow {
-                visible: panel.room.isHost
+                visible: panel.room.isHost && panel.rulesOpen
                 Layout.fillWidth: true
                 text: "Only I control playback"
                 on: panel.room.hostOnly
                 onToggledByUser: panel.room.setHostOnly(!panel.room.hostOnly)
             }
             ToggleRow {
-                visible: panel.room.isHost
+                visible: panel.room.isHost && panel.rulesOpen
                 Layout.fillWidth: true
                 text: "Pause while someone buffers"
                 on: panel.room.waitForAll
@@ -129,6 +158,8 @@ Rectangle {
         // ---- chat ----
         ListView {
             id: chatList
+            // Twice: long messages only get their real height once they have been shown.
+            function toEnd() { positionViewAtEnd(); Qt.callLater(positionViewAtEnd) }
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: 12
@@ -153,20 +184,45 @@ Rectangle {
                 Label { visible: !msg.sameSpeaker; width: parent.width; text: msg.who; color: msg.mine ? Theme.dim : Theme.accent; font.pixelSize: Theme.small }
                 Label { width: parent.width; text: msg.body; wrapMode: Text.Wrap; elide: Text.ElideNone }
             }
-        }
 
-        TextInputField {
-            id: chatInput
-            Layout.fillWidth: true
-            Layout.margins: 8
-            placeholderText: "Message"
-            maximumLength: 500
-            onAccepted: {
-                if (text.trim() !== "")
-                    panel.room.sendChat(text.trim())
-                text = ""
+            Label {
+                anchors.centerIn: parent
+                visible: chatModel.count === 0
+                text: "No messages yet"
+                color: Theme.dim
+                font.pixelSize: Theme.small
             }
-            Keys.onEscapePressed: panel.releaseFocus()
+        }
+        Rule { }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            Layout.margins: 8
+            spacing: 4
+            TextInputField {
+                id: chatInput
+                Layout.fillWidth: true
+                placeholderText: "Message"
+                maximumLength: 500
+                onAccepted: {
+                    // Enter on an empty line goes back to the player's keys.
+                    if (text.trim() === "")
+                        panel.releaseFocus()
+                    else
+                        panel.room.sendChat(text.trim())
+                    text = ""
+                }
+                Keys.onEscapePressed: panel.releaseFocus()
+                Keys.onUpPressed: panel.volumeKey(5)
+                Keys.onDownPressed: panel.volumeKey(-5)
+            }
+            IconButton {
+                iconName: "send"
+                tip: "Send"
+                enabled: chatInput.text.trim() !== ""
+                onClicked: chatInput.accepted()
+            }
         }
     }
 }

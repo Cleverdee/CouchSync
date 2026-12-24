@@ -17,6 +17,7 @@ ApplicationWindow {
     property bool logSync: false
 
     property bool panelOpen: false
+    property int unread: 0 // chat messages since the panel was closed
     property bool showSync: false
     property bool onTop: false
     property bool wasMaximized: false
@@ -28,7 +29,7 @@ ApplicationWindow {
 
     // Controls and cursor hide after 2.5 s without mouse movement while playing.
     property bool controlsShown: true
-    readonly property bool canHide: mpv.playing && !dialogOpen && !bar.busy && !titleHover.hovered
+    readonly property bool canHide: mpv.playing && !dialogOpen && !bar.busy && !titleHover.hovered && !panelTab.hovered
     // In a window the bars are docked and always there; in full screen they slide over the picture.
     readonly property bool barVisible: !fullscreen || controlsShown || !canHide
 
@@ -88,7 +89,10 @@ ApplicationWindow {
     // One click: starts a room, or shows the panel of the one we're in.
     function roomButton() {
         if (roomClient.connected) {
-            panelOpen = !panelOpen
+            if (panelOpen)
+                closePanel()
+            else
+                panelOpen = true
         } else if (roomClient.connecting) {
             roomClient.leave()
         } else {
@@ -122,6 +126,16 @@ ApplicationWindow {
         visibility = visibility === Window.Maximized ? Window.Windowed : Window.Maximized
     }
 
+    function changeVolume(step) {
+        mpv.setVolume(mpv.volume + step)
+        poke()
+    }
+
+    function closePanel() {
+        panelOpen = false
+        keyRoot.forceActiveFocus() // not left in the hidden chat box
+    }
+
     function stopPlayback() {
         library.finish()
         mpv.stop()
@@ -130,6 +144,7 @@ ApplicationWindow {
     }
 
     onCanHideChanged: if (canHide) poke()
+    onPanelOpenChanged: unread = 0
     onActiveChanged: if (active) checkClipboard()
     onClosing: {
         library.remember()
@@ -149,6 +164,7 @@ ApplicationWindow {
 
     RoomClient { id: roomClient }
     Library { id: library; player: mpv }
+    UpdateChecker { id: updates; Component.onCompleted: if (automatic) check() }
 
     SyncController {
         id: syncCtl
@@ -181,8 +197,10 @@ ApplicationWindow {
         }
         function onChatReceived(name, text, mine) {
             roomPanel.addChat(name, text, mine)
-            if (!mine && !root.panelOpen)
+            if (!mine && !root.panelOpen) {
+                root.unread++
                 toastHost.show(name + ": " + text, false)
+            }
         }
     }
 
@@ -236,6 +254,8 @@ ApplicationWindow {
                 root.toggleFullscreen()
             else if (event.key === Qt.Key_Escape)
                 root.fullscreen && root.toggleFullscreen()
+            else if (plain && (event.key === Qt.Key_Up || event.key === Qt.Key_Down))
+                root.changeVolume(event.key === Qt.Key_Up ? 5 : -5)
             else if (event.key === Qt.Key_F1)
                 shortcutsSheet.open()
             else if (mpv.hasMedia && plain && (event.key === Qt.Key_Space || event.key === Qt.Key_P))
@@ -266,10 +286,7 @@ ApplicationWindow {
                 onPositionChanged: root.poke()
                 onClicked: root.poke()
                 onDoubleClicked: root.toggleFullscreen()
-                onWheel: wheel => {
-                    mpv.setVolume(mpv.volume + (wheel.angleDelta.y > 0 ? 5 : -5))
-                    root.poke()
-                }
+                onWheel: wheel => root.changeVolume(wheel.angleDelta.y > 0 ? 5 : -5)
             }
 
             LibraryView {
@@ -278,6 +295,7 @@ ApplicationWindow {
                 visible: !mpv.hasMedia
                 room: roomClient
                 library: library
+                updates: updates
                 onOpenRequested: openDialog.open()
                 onPlayRequested: path => root.openFile(path)
                 onJoinRequested: code => root.join(code)
@@ -316,11 +334,21 @@ ApplicationWindow {
                 styleColor: "#99000000"
             }
 
+            // Short dropouts sort themselves out while the film plays on: only speak up when one lasts.
+            Timer {
+                id: offline
+                property bool lasting: false
+                readonly property bool lost: roomClient.connected && !roomClient.online
+                interval: 6000
+                onLostChanged: { lasting = false; running = lost }
+                onTriggered: lasting = true
+            }
+
             // Why nothing is moving.
             Rectangle {
                 id: holdup
                 readonly property string message: !roomClient.connected ? ""
-                    : !roomClient.online ? "Connection lost. Getting you back in…"
+                    : offline.lasting ? "Connection lost. Getting you back in…"
                     : roomClient.autoPaused && roomClient.waitingNames.length > 0 ? "Waiting for " + roomClient.waitingNames.join(", ")
                     : ""
                 visible: message !== ""
@@ -363,6 +391,42 @@ ApplicationWindow {
                     }
                 }
                 ToastHost { id: toastHost }
+            }
+
+            // Brings the closed room panel back. Hides with the controls, unless there are new messages.
+            IconButton {
+                id: panelTab
+                visible: roomClient.connected && !root.panelOpen && (root.controlsShown || !root.canHide || root.unread > 0)
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: 36
+                height: 52
+                iconName: "panel-open"
+                iconSize: 20
+                tip: "Show the room and chat"
+                onClicked: root.roomButton()
+                background: Bevel {
+                    outlined: true
+                    sunken: panelTab.down
+                    color: panelTab.hovered ? Theme.hover : Theme.bar
+                }
+                Rectangle {
+                    visible: root.unread > 0
+                    x: -8
+                    y: -8
+                    width: Math.max(18, unreadText.implicitWidth + 10)
+                    height: 18
+                    radius: Theme.radius > 0 ? 9 : 0
+                    color: Theme.accent
+                    Text {
+                        id: unreadText
+                        anchors.centerIn: parent
+                        text: root.unread > 99 ? "99+" : root.unread
+                        color: Theme.accentText
+                        font.family: Theme.font
+                        font.pixelSize: 11
+                    }
+                }
             }
         }
     }
@@ -468,10 +532,12 @@ ApplicationWindow {
         anchors.bottom: parent.bottom
         anchors.topMargin: root.fullscreen ? 0 : titleBar.height
         anchors.bottomMargin: root.fullscreen ? 0 : bar.height
-        width: root.panelOpen && roomClient.connected ? 280 : 0
+        width: root.panelOpen && roomClient.connected ? openWidth : 0
         visible: width > 0
         onLeaveRequested: roomClient.isHost && roomClient.members.length > 1 ? leaveSheet.open() : roomClient.leave()
         onReleaseFocus: keyRoot.forceActiveFocus()
+        onCloseRequested: root.closePanel()
+        onVolumeKey: step => root.changeVolume(step)
         onCopyRequested: root.copyInvite()
     }
 
@@ -479,6 +545,7 @@ ApplicationWindow {
         id: settingsSheet
         player: mpv
         room: roomClient
+        updates: updates
         onTop: root.onTop
         onOnTopToggled: root.onTop = !root.onTop
         onShortcutsRequested: shortcutsSheet.open()

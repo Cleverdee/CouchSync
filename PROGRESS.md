@@ -56,3 +56,9 @@
 - Dev hooks (environment variables): `COUCHSYNC_DEV` scripts the UI and takes screenshots, `COUCHSYNC_RELAY_PROXY` sends relay traffic through a local port.
 - Icon: drawn by `client/tools/make-icon.py`. Released as v0.3.0 on 2026-12-24.
 - Next: two-PC test over the internet. After that M3 (different files) or M4 (stream from the host; today everyone needs their own copy).
+
+## 0.4.0: released 2026-12-25
+- Connection drops fixed: every relay at once, repeats for chat and play/pause/seek, 10 minutes of reconnecting (`RelayLink`, `ReplayWindow`). Works with 0.3.0 on the other side, but both need 0.4.0 for the full effect.
+- Update check (`src/net/UpdateChecker`, `Releases.h`, `test_update`): start-up check, Settings button, home screen banner.
+- Up/Down keys change the volume. Room panel can be closed and reopened (header icon, tab on the video's edge with unread count); host options behind a settings icon.
+- Fixed: crash at the very end of closing with a video open (COM unloaded before Qt's cleanup; see `main.cpp`).

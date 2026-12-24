@@ -10,6 +10,7 @@ Rectangle {
 
     property RoomClient room
     property Library library
+    property UpdateChecker updates
     property string errorText
     property string invite // found in the clipboard
     signal openRequested()
@@ -36,12 +37,15 @@ Rectangle {
         // ---- status line: only there when it has something to say ----
         Rectangle {
             id: strip
+            readonly property bool update: view.updates.offer && view.errorText === "" && view.invite === ""
+                                           && !view.room.connected && !view.room.connecting
             readonly property string message: view.errorText !== "" ? view.errorText
                 : view.room.connecting ? "Connecting…"
                 : view.room.connected ? (view.movie !== "" ? "The room is watching " + view.library.titleOf(view.movie) + ". Open your copy to join in."
                                        : view.room.isHost ? "Room " + view.room.prettyCode + " is open and the invite is copied. Send it to your friends, then pick a video."
                                        : "You're in. The host hasn't picked a video yet.")
                 : view.invite !== "" ? "Invite found in your clipboard: " + view.invite
+                : view.updates.offer ? "CouchSync " + view.updates.version + " is out."
                 : ""
             visible: message !== ""
             Layout.fillWidth: true
@@ -74,12 +78,17 @@ Rectangle {
                     text: "Join"
                     onClicked: view.joinRequested(view.invite)
                 }
+                PushButton {
+                    visible: strip.update
+                    text: "Download"
+                    onClicked: view.updates.openDownloadPage()
+                }
                 IconButton {
-                    visible: view.errorText !== ""
+                    visible: view.errorText !== "" || strip.update
                     framed: false
                     iconName: "close"
-                    tip: "Dismiss"
-                    onClicked: view.errorText = ""
+                    tip: strip.update ? "Skip this version" : "Dismiss"
+                    onClicked: strip.update ? view.updates.dismiss() : view.errorText = ""
                 }
             }
             Rectangle { y: parent.height - 1; width: parent.width; height: 1; color: Theme.line }

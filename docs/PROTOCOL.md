@@ -127,15 +127,16 @@ Clients apply their own intent locally right away (optimistic), then reconcile w
 ## Relay rooms (no server)
 The host's app runs the room itself (`client/src/room/Room`, a port of `server/src/room.ts`). Guests reach it through a public MQTT broker over TLS, which only passes encrypted messages along.
 
-- **Relays**, in this order: `broker.hivemq.com:8883`, `broker.emqx.io:8883`, `test.mosquitto.org:8886`. The first character of the code says which one the room is on (its index in the alphabet, mod 8). The host takes the first that answers. Only ever append to this list, or old codes break.
+- **Relays**: `broker.hivemq.com:8883`, `broker.emqx.io:8883`, `test.mosquitto.org:8886`. Both sides connect to all of them, send every message through all that are up, and take the first copy that arrives, so a room lives as long as one relay works for both. The first character of the code (its index in the alphabet, mod 8) names the relay that answered the host first; versions before 0.4.0 use only that one. Only ever append to this list, or old codes break.
 - **Codes**: 10 characters from the usual alphabet, shown as `ABCDE-FGHIJ`. The code is the room's only secret, so it is never sent anywhere. There is no separate password.
 - **Keys**: PBKDF2-SHA256 of the code (100,000 rounds), then HMAC-SHA256 derives the topic name, the encryption key and the MAC key.
 - **Sealing**: HMAC-SHA256 in counter mode with a random nonce, then a MAC over topic + nonce + ciphertext. Anything that doesn't verify is dropped silently.
 - **Topics**: `cs1/<topic>/h` (guests to host) and `cs1/<topic>/c/<guestId>` (host to one guest). MQTT 3.1.1, QoS 0, nothing retained.
-- **Envelope** (inside the seal): `{"c":guestId,"s":session,"n":counter,"m":message}`. `n` rises with every message, and a message with an old `n` is dropped, so recorded traffic can't be replayed into a session.
+- **Envelope** (inside the seal): `{"c":guestId,"s":session,"n":counter,"m":message}`. `n` rises with every message. The receiver takes each `n` once and nothing more than 64 behind the newest, so copies and recorded traffic are dropped. A late message is also dropped if a newer one of its kind was already taken (play, pause and seek are one kind; chat, `ping`, `pong` and `error` always count).
+- **Repeats**: chat goes out again after 2, 5 and 10 s, intents and `media.set` after 0.8 and 2.5 s, with the same `n`. The host repeats the current `state` every 6 s. A guest repeats `hello` every 2.5 s until it gets an answer, and the host then repeats `welcome`.
 
 Differences from the server:
 - Scheduled starts are 350 ms ahead instead of 150 ms, because messages travel through the relay.
 - The room lives as long as the host's app. When the host leaves, guests get `room_closed`; the room is not handed over.
-- A side that hears nothing for 20 s treats the other as gone. A guest that gets no `welcome` within 8 s gives up ("nobody is hosting that room").
+- A guest that hears nothing for 30 s starts over with a new session, and keeps trying for 10 minutes. The host drops a guest after 45 s of silence. A guest that gets no `welcome` within 12 s gives up ("nobody is hosting that room").
 - After a dropped connection the client reconnects on its own. The guest sends `{"type":"resync"}` and the host answers with the current `state`.

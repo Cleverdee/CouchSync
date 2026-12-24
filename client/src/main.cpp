@@ -13,6 +13,11 @@
 
 #include <clocale>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <combaseapi.h>
+#endif
+
 namespace {
 
 // Dev/test hook: COUCHSYNC_DEV="1000|some.qml.js();;2000|shot:C:/out.png" runs QML expressions against
@@ -44,6 +49,13 @@ int main(int argc, char *argv[])
 {
     // libmpv's render API is driven through OpenGL; must be chosen before any window exists.
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+
+#ifdef Q_OS_WIN
+    // Keep COM alive until the process ends. Otherwise it can shut down with mpv's audio thread, and Qt
+    // then crashes on exit while releasing Windows components that are already unloaded.
+    CO_MTA_USAGE_COOKIE mta;
+    CoIncrementMTAUsage(&mta);
+#endif
 
     QGuiApplication app(argc, argv);
     // Used for QStandardPaths::AppDataLocation (watch-later positions live there).

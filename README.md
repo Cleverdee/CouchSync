@@ -28,6 +28,7 @@ Syncplay works, but it feels janky:
 - Plays everything mpv plays; hardware decoding is optional
 - Rooms with a code: no account, no server
 - Smooth sync: clock sync, small speed corrections, and waiting for whoever is buffering
+- Tells you when a new version is out
 - Continue watching screen, five skins, room chat, your own subtitles and audio track
 
 ## Planned

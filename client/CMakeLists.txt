@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(couchsync VERSION 0.3.0 LANGUAGES CXX)
+project(couchsync VERSION 0.4.0 LANGUAGES CXX)
 
 # App version shown in the UI and sent in hello.client. The release workflow overrides it
 # with -DCOUCHSYNC_VERSION=x.y.z taken from the tag vX.Y.Z.
@@ -41,12 +41,17 @@ if(COUCHSYNC_BUILD_TESTS)
   add_executable(test_room tests/test_room.cpp src/room/Room.h src/room/Room.cpp src/net/RelayCrypto.h src/net/RelayCrypto.cpp)
   target_include_directories(test_room PRIVATE src/room src/net)
   target_link_libraries(test_room PRIVATE Qt6::Core Qt6::Network)
+  add_executable(test_update tests/test_update.cpp src/net/Releases.h)
+  target_include_directories(test_update PRIVATE src/net)
+  target_link_libraries(test_update PRIVATE Qt6::Core)
   if(MSVC)
     target_compile_options(test_room PRIVATE /utf-8 /W4)
+    target_compile_options(test_update PRIVATE /utf-8 /W4)
   endif()
   add_test(NAME test_room COMMAND test_room)
+  add_test(NAME test_update COMMAND test_update)
   if(WIN32) # find the Qt DLLs without deploying
-    set_tests_properties(test_room PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+    set_tests_properties(test_room test_update PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
   endif()
 endif()
 
@@ -114,13 +119,16 @@ qt_add_qml_module(couchsync
     src/net/WsConn.h src/net/WsConn.cpp
     src/net/MqttConn.h src/net/MqttConn.cpp
     src/net/RelayCrypto.h src/net/RelayCrypto.cpp
+    src/net/ReplayWindow.h
     src/net/RelayRoom.h src/net/RelayRoom.cpp
     src/net/SyncLog.h
+    src/net/Releases.h
+    src/net/UpdateChecker.h src/net/UpdateChecker.cpp
     src/room/Room.h src/room/Room.cpp
 )
 if(WIN32)
   target_sources(couchsync PRIVATE resources/couchsync.rc) # exe icon
-  target_link_libraries(couchsync PRIVATE dwmapi)
+  target_link_libraries(couchsync PRIVATE dwmapi ole32)
   # A media player, not a console program. --check-tls and --log-sync still write to redirected output.
   set_target_properties(couchsync PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
